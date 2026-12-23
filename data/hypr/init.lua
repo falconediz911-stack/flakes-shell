@@ -122,6 +122,15 @@ bind("XF86AudioPrev", flakes("media previous"), { locked = true })
 hl.layer_rule({ name = "flakes-blur", match = { namespace = "^flakes-(bar|dock|launcher|clipboard|power|overview|carousel|control|traymenu|osd|popups|desk)$" }, blur = true, ignore_alpha = 0.22, no_anim = true })
 hl.layer_rule({ name = "flakes-plain", match = { namespace = "^flakes-(wallpaper|shot)$" }, no_anim = true })
 
+-- Flakes Settings floats in the middle, like a panel
+hl.window_rule({
+  name = "flakes-settings-float",
+  match = { title = "^(Flakes Settings)$" },
+  float = true,
+  center = true,
+  size = "1180 780",
+})
+
 -- start Flakes
 hl.on("hyprland.start", function()
   hl.exec_cmd("flakes")

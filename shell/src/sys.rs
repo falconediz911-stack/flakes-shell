@@ -15,7 +15,10 @@ pub fn run(cmd: &str, args: &[&str]) -> bool {
 
 /// Starts a program detached from Flakes.
 pub fn spawn(cmd: &str, args: &[&str]) {
-    let _ = Command::new(cmd).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    if let Ok(mut c) = Command::new(cmd).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        // reaped when it ends (no <defunct> leftovers)
+        std::thread::spawn(move || { let _ = c.wait(); });
+    }
 }
 
 pub fn have(cmd: &str) -> bool {
