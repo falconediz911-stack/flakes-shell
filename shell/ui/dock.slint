@@ -25,7 +25,7 @@ export component Dock inherits Window {
     }
 
     // name of the hovered app, above it
-    if root.hover >= 0 && root.hover < DockData.items.length: Rectangle {
+    if root.hover >= 0 && root.hover < DockData.items.length && !DockData.hidden: Rectangle {
         property <length> cx: tray.x + 14px + root.hover * root.step + root.icon-size / 2;
         x: max(4px, min(root.width - self.width - 4px, self.cx - self.width / 2));
         y: tray.y - 34px;

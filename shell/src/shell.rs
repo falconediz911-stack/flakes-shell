@@ -132,6 +132,7 @@ pub struct App {
     preview_i: Cell<usize>,
     viz: RefCell<viz::Viz>,
     media: RefCell<sys::Media>,
+    media_art: RefCell<Option<std::path::PathBuf>>,
     networks: RefCell<Vec<sys::Wifi>>,
     bt_devs: RefCell<Vec<sys::BtDev>>,
     stats: RefCell<sys::Stats>,
@@ -198,6 +199,7 @@ impl App {
             preview_i: Cell::new(0),
             viz: RefCell::new(viz::Viz::new()),
             media: RefCell::new(sys::Media::default()),
+            media_art: RefCell::new(None),
             networks: RefCell::new(vec![]),
             bt_devs: RefCell::new(vec![]),
             stats: RefCell::new(sys::Stats::new()),
@@ -274,6 +276,14 @@ impl App {
         self.apply_widget_cfg();
         self.place_dock();
         self.refresh_hypr();
+        // the new windows get everything the old ones had
+        self.fill_sysinfo();
+        self.refresh_status();
+        self.tray_items.borrow_mut().clear();
+        self.refresh_tray();
+        let (m, art) = (self.media.borrow().clone(), self.media_art.borrow().clone());
+        self.apply_media(m, art);
+        self.tick_clock();
         // slide in
         let me = Rc::downgrade(self);
         Timer::single_shot(Duration::from_millis(120), move || {
@@ -860,6 +870,7 @@ impl App {
     }
 
     fn apply_media(&self, m: sys::Media, art: Option<std::path::PathBuf>) {
+        *self.media_art.borrow_mut() = art.clone();
         let art_img = art.and_then(|p| Image::load_from_path(&p).ok());
         let title = if m.artist.is_empty() { m.title.clone() } else { format!("{} · {}", m.title, m.artist) };
         self.each_bar(|d| { d.set_playing(m.playing); d.set_media_title(s(&title)); });
@@ -1272,6 +1283,10 @@ pub fn command(cmd: &str) {
         "widgets" => {
             a.editing.set(!a.editing.get());
             for d in a.desks.borrow().iter() { d.set_edit(a.editing.get()); }
+        }
+        "terminal" | "files" | "browser" => {
+            let apps = a.cfg.borrow().apps.clone();
+            hypr::exec(match first { "terminal" => &apps.terminal, "files" => &apps.files, _ => &apps.browser });
         }
         "lock" => sys::spawn("flakes-lock", &[]),
         "settings" => sys::spawn("flakes-settings", &[]),

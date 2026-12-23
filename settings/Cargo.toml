@@ -1,0 +1,12 @@
+[package]
+name = "flakes-settings"
+version = "1.0.0"
+description = "Flakes Settings: presets, colours, bar, dock, wallpapers, widgets and rice sharing"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nanoos-ui = { path = "../../nanoos-ui" }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"

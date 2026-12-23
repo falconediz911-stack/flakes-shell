@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Flakes Settings
+Comment=Presets, colours, bar, dock, wallpapers and widgets of the Flakes shell
+Exec=flakes-settings
+Icon=preferences-desktop-theme
+Categories=Settings;DesktopSettings;
+Keywords=flakes;rice;theme;bar;dock;wallpaper;hyprland;
+OnlyShowIn=Hyprland;

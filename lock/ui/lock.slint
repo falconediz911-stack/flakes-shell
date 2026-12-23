@@ -1,0 +1,91 @@
+// Flakes lock screen: one per monitor.
+export component LockScreen inherits Window {
+    in property <image> bg;
+    in property <bool> has-bg;
+    in property <string> time;
+    in property <string> date;
+    in property <string> user;
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    in property <color> accent: #7cc4ff;
+    in property <color> base: #0c1424;
+    in property <string> message;
+    in property <bool> busy;
+    in property <length> shake: 0;
+    in property <bool> leaving;
+    in property <bool> main: true;
+    callback submit(string);
+    public function focus-input() { pw.focus(); }
+    public function clear() { pw.text = ""; }
+    property <bool> shown: false;
+    init => { self.shown = true; }
+    background: black;
+    default-font-family: "Inter";
+
+    Rectangle {
+        opacity: root.leaving ? 0 : root.shown ? 1 : 0;
+        animate opacity { duration: root.leaving ? 350ms : 500ms; easing: ease-in-out; }
+        if root.has-bg: Image { source: root.bg; width: 100%; height: 100%; image-fit: cover; }
+        Rectangle { background: @linear-gradient(180deg, root.base.with-alpha(0.35) 0%, root.base.with-alpha(0.75) 100%); }
+
+        VerticalLayout {
+            y: root.height * 0.14;
+            height: self.preferred-height;
+            alignment: start;
+            spacing: 4px;
+            Text { text: root.time; font-size: 150px; font-weight: 800; color: white; horizontal-alignment: center; letter-spacing: -4px; }
+            Text { text: root.date; font-size: 26px; color: #ffffffd0; horizontal-alignment: center; }
+        }
+
+        VerticalLayout {
+            visible: root.main;
+            x: (root.width - 380px) / 2 + root.shake;
+            y: root.height * 0.58;
+            width: 380px;
+            height: self.preferred-height;
+            spacing: 14px;
+            Rectangle {
+                height: 96px;
+                Rectangle {
+                    width: 96px;
+                    height: 96px;
+                    border-radius: 48px;
+                    clip: true;
+                    background: root.accent.with-alpha(0.25);
+                    border-width: 2px;
+                    border-color: root.accent;
+                    if root.has-avatar: Image { source: root.avatar; width: 100%; height: 100%; image-fit: cover; }
+                    if !root.has-avatar: Image { source: @image-url("nanoos-n.svg"); width: 44px; height: 40px; colorize: root.accent; }
+                }
+            }
+            Text { text: root.user; font-size: 20px; font-weight: 700; color: white; horizontal-alignment: center; }
+            Rectangle {
+                height: 52px;
+                border-radius: 26px;
+                background: #ffffff1c;
+                border-width: 1px;
+                border-color: root.message != "" ? #ff6b81 : pw.has-focus ? root.accent : #ffffff30;
+                animate border-color { duration: 200ms; }
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 12px;
+                    Image { source: @image-url("lock.svg"); width: 18px; height: 18px; colorize: #ffffffb0; y: (parent.height - self.height) / 2; }
+                    Rectangle {
+                        pw := TextInput {
+                            width: 100%;
+                            input-type: password;
+                            color: white;
+                            font-size: 18px;
+                            vertical-alignment: center;
+                            enabled: !root.busy;
+                            accepted => { root.submit(self.text); }
+                        }
+                        if pw.text == "": Text { text: root.busy ? "Checking..." : "Password"; color: #ffffff80; font-size: 18px; vertical-alignment: center; width: 100%; }
+                    }
+                }
+            }
+            Text { text: root.message; color: #ff8a9b; horizontal-alignment: center; font-size: 14px; height: 20px; }
+        }
+    }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "flakes-lock"
+version = "1.0.0"
+description = "Flakes lock screen: ext-session-lock, blurred snapshot, PAM password"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+flakes-wayland = { path = "../wayland" }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-femtovg", "image-default-formats"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+libc = "0.2"
+serde_json = "1"
+
+[build-dependencies]
+slint-build = "1.19"

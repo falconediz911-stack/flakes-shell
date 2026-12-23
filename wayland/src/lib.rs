@@ -337,6 +337,7 @@ pub struct FlakeWindow {
     fractional_known: Cell<bool>,
     redraw: Cell<bool>,
     frame_pending: Cell<bool>,
+    frame_sent: Cell<std::time::Instant>,
     configured: Cell<bool>,
 }
 
@@ -363,6 +364,7 @@ impl FlakeWindow {
             fractional_known: Cell::new(false),
             redraw: Cell::new(true),
             frame_pending: Cell::new(false),
+            frame_sent: Cell::new(std::time::Instant::now()),
             configured: Cell::new(false),
         });
         shared.windows.borrow_mut().push(Rc::downgrade(&win));
@@ -450,7 +452,9 @@ impl FlakeWindow {
                 }
             }
         }
-        s.wl.commit();
+        // applied with the next frame's commit (a lock surface must never be
+        // committed without a buffer)
+        self.redraw.set(true);
     }
 
     /// First and later configures: the size the compositor gave us.
@@ -508,12 +512,19 @@ impl FlakeWindow {
     }
 
     fn render(&self) {
+        // A frame callback that never comes (the compositor skipped the
+        // surface) must not freeze the window.
+        if self.frame_pending.get() && self.redraw.get() && self.frame_sent.get().elapsed() > std::time::Duration::from_millis(250) {
+            if std::env::var_os("FLAKES_DEBUG").is_some() { eprintln!("flakes: frame callback lost, drawing anyway"); }
+            self.frame_pending.set(false);
+        }
         if !self.configured.get() || !self.redraw.get() || self.frame_pending.get() { return; }
         let Some(wl) = self.surf.borrow().as_ref().map(|s| s.wl.clone()) else { return };
         if self.gl.surface.get().is_none() { return; }
         self.redraw.set(false);
         wl.frame(&self.shared.qh, wl.clone());
         self.frame_pending.set(true);
+        self.frame_sent.set(std::time::Instant::now());
         if let Err(e) = self.renderer.render() {
             eprintln!("flakes: render: {e}");
         }
@@ -652,7 +663,11 @@ impl slint::platform::Platform for FlakesPlatform {
             self.shared.render();
             let _ = self.shared.conn.flush();
             if self.shared.quit.get() { break Ok(()); }
-            let timeout = slint::platform::duration_until_next_timer_update();
+            let mut timeout = slint::platform::duration_until_next_timer_update();
+            if self.shared.live_windows().iter().any(|w| w.redraw.get() && w.frame_pending.get()) {
+                let cap = std::time::Duration::from_millis(260);
+                timeout = Some(timeout.map_or(cap, |t| t.min(cap)));
+            }
             if let Err(e) = el.dispatch(timeout, &mut state) {
                 break Err(PlatformError::Other(format!("event loop: {e}")));
             }
@@ -861,8 +876,14 @@ fn button(code: u32) -> PointerEventButton {
 
 impl PointerHandler for State {
     fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlPointer, events: &[PointerEvent]) {
+        let debug = std::env::var_os("FLAKES_DEBUG").is_some();
         for e in events {
-            let Some(w) = self.shared.window_for(&e.surface) else { continue };
+            let found = self.shared.window_for(&e.surface);
+            if debug {
+                let ns = found.as_ref().map(|w| match &*w.kind.borrow() { Kind::Layer(s) => s.namespace.clone(), Kind::Lock(o) => format!("lock {o}") });
+                eprintln!("flakes: pointer {:?} at {:?} on {:?}", e.kind, e.position, ns);
+            }
+            let Some(w) = found else { continue };
             let position = LogicalPosition::new(e.position.0 as f32, e.position.1 as f32);
             let ev = match e.kind {
                 PointerEventKind::Enter { serial } => {

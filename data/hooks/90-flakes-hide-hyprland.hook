@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/share/wayland-sessions/hyprland.desktop
+Target = usr/share/wayland-sessions/hyprland-uwsm.desktop
+
+[Action]
+Description = Flakes: keeping the plain Hyprland login entries hidden...
+When = PostTransaction
+Exec = /usr/lib/flakes/hide-sessions

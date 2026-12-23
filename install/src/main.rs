@@ -1,0 +1,485 @@
+//! flakes-install: sets Flakes up for Hyprland, in a terminal GUI.
+//!
+//!   flakes-install               the guided setup
+//!   flakes-install --setup-user  this user's Flakes config only, no questions
+//!                                (the first login into "Hyprland (Flakes)")
+//!   flakes-install --uninstall   takes the Flakes setup away again
+
+#[path = "../../shell/src/config.rs"]
+#[allow(dead_code)]
+mod config;
+
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style, Stylize};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Borders, Gauge, Paragraph, Wrap};
+use ratatui::Frame;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const ICE: Color = Color::Rgb(124, 196, 255);
+const VIOLET: Color = Color::Rgb(179, 156, 255);
+const DIM: Color = Color::Rgb(140, 160, 185);
+const GOOD: Color = Color::Rgb(126, 224, 168);
+const BAD: Color = Color::Rgb(255, 107, 129);
+
+const FLAKE: &[&str] = &[
+    "        ❄        ",
+    "    \\   |   /    ",
+    "  ──  ❄ ❄ ❄  ──  ",
+    "    /   |   \\    ",
+    "        ❄        ",
+];
+
+fn home() -> PathBuf { config::home() }
+fn hypr() -> PathBuf { home().join(".config/hypr") }
+
+/// Where Flakes keeps its files: the package, or the source tree when testing.
+fn data() -> PathBuf {
+    if let Ok(d) = std::env::var("FLAKES_DATA") { return d.into(); }
+    let sys = PathBuf::from("/usr/share/flakes");
+    if sys.join("hypr/init.lua").exists() { return sys; }
+    std::env::current_exe().ok().and_then(|e| e.ancestors().nth(3).map(|p| p.join("flakes/data"))).filter(|p| p.join("hypr/init.lua").exists()).unwrap_or(sys)
+}
+
+fn have(cmd: &str) -> bool {
+    std::env::var("PATH").unwrap_or_default().split(':').any(|d| Path::new(d).join(cmd).is_file())
+}
+
+fn out(cmd: &str, args: &[&str]) -> Option<String> {
+    let o = Command::new(cmd).args(args).stderr(Stdio::null()).output().ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+// ------------------------------------------------------------ what we find
+
+struct Found {
+    hyprland: Option<String>,
+    flakes: bool,
+    monolith: bool,
+    hypr_lua: bool,
+    pictures: usize,
+    videos: usize,
+    configured: bool,
+}
+
+fn look() -> Found {
+    let hyprland = out("Hyprland", &["--version"]).and_then(|s| s.lines().next().map(|l| l.split(" built").next().unwrap_or(l).to_string()));
+    let (mut pictures, mut videos) = (0, 0);
+    let dir = home().join("Pictures/Wallpapers");
+    fn walk(d: &Path, depth: u32, p: &mut usize, v: &mut usize) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            let path = e.path();
+            if path.is_dir() { if depth > 0 { walk(&path, depth - 1, p, v); } continue; }
+            let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if ["jpg", "jpeg", "png", "webp"].contains(&ext.as_str()) { *p += 1; }
+            if ["mp4", "webm", "mkv", "mov", "gif"].contains(&ext.as_str()) { *v += 1; }
+        }
+    }
+    walk(&dir, 2, &mut pictures, &mut videos);
+    Found {
+        hyprland,
+        flakes: have("flakes") && have("flakes-wall"),
+        monolith: home().join(".config/hypr/monolith/init.lua").exists() || home().join(".local/share/monolith").exists(),
+        hypr_lua: hypr().join("hyprland.lua").exists(),
+        pictures,
+        videos,
+        configured: hypr().join("flakes.lua").exists(),
+    }
+}
+
+// ------------------------------------------------------------ choices and steps
+
+struct Opts {
+    use_mine: bool,
+    copy_monolith: bool,
+    hide_plain: bool,
+    login_theme: bool,
+    monolith_entry: bool,
+    preset: usize,
+}
+
+#[derive(Clone)]
+enum Step { Backup, InitLua, CopyMonolith, FlakesLua, Config, HidePlain, LoginTheme, MonolithEntry }
+
+impl Step {
+    fn title(&self) -> &'static str {
+        match self {
+            Step::Backup => "Back up ~/.config/hypr",
+            Step::InitLua => "Flakes keybinds and autostart",
+            Step::CopyMonolith => "Your monitors, keyboard and cursor",
+            Step::FlakesLua => "The Flakes Hyprland config",
+            Step::Config => "Your preset",
+            Step::HidePlain => "Hide the plain Hyprland login entries",
+            Step::LoginTheme => "NanoOS login screen",
+            Step::MonolithEntry => "\"Hyprland (Monolith)\" login entry",
+        }
+    }
+    fn root(&self) -> bool { matches!(self, Step::HidePlain | Step::LoginTheme | Step::MonolithEntry) }
+}
+
+fn steps(o: &Opts, f: &Found) -> Vec<Step> {
+    let mut v = vec![Step::Backup, Step::InitLua];
+    if o.copy_monolith && f.monolith { v.push(Step::CopyMonolith); }
+    v.extend([Step::FlakesLua, Step::Config]);
+    if o.hide_plain { v.push(Step::HidePlain); }
+    if o.login_theme { v.push(Step::LoginTheme); }
+    if o.monolith_entry && f.monolith { v.push(Step::MonolithEntry); }
+    v
+}
+
+fn sudo(script: &str) -> Result<(), String> {
+    let ok = Command::new("sudo").args(["sh", "-c", script]).stdin(Stdio::null()).status().map_err(|e| e.to_string())?.success();
+    if ok { Ok(()) } else { Err("sudo failed".into()) }
+}
+
+/// hyprland.lua with Monolith's line swapped for Flakes'.
+fn flakes_from_mine(text: &str) -> String {
+    let mut outl = vec!["-- The Flakes session: your hyprland.lua, with Flakes instead of Monolith.".to_string(),
+                        "-- Written by flakes-install (run it again to refresh it from hyprland.lua).".to_string()];
+    let mut placed = false;
+    for l in text.lines() {
+        let t = l.trim();
+        if t.starts_with("require(\"monolith") || t.starts_with("require('monolith") || t.starts_with("pcall(require, \"monolith") {
+            if !placed { outl.push("require(\"flakes/init\")".into()); placed = true; }
+            continue;
+        }
+        outl.push(l.to_string());
+    }
+    if !placed { outl.push("require(\"flakes/init\")".into()); }
+    outl.join("\n") + "\n"
+}
+
+fn run_step(s: &Step, o: &Opts) -> Result<String, String> {
+    let d = data();
+    match s {
+        Step::Backup => {
+            let src = hypr();
+            if !src.exists() { return Ok("nothing to back up".into()); }
+            let mut dst = home().join(".config/hypr.before-flakes");
+            if dst.exists() {
+                let stamp = out("date", &["+%Y%m%d-%H%M%S"]).unwrap_or_default();
+                dst = home().join(format!(".config/hypr.before-flakes-{}", stamp.trim()));
+            }
+            let ok = Command::new("cp").arg("-a").arg(&src).arg(&dst).status().is_ok_and(|s| s.success());
+            if ok { Ok(format!("{}", dst.display())) } else { Err("could not copy".into()) }
+        }
+        Step::InitLua => {
+            let dir = hypr().join("flakes");
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            std::fs::copy(d.join("hypr/init.lua"), dir.join("init.lua")).map_err(|e| e.to_string())?;
+            let mine = dir.join("my-keys.lua");
+            if !mine.exists() {
+                let _ = std::fs::write(&mine, "-- Your own Flakes keys and settings (Flakes never changes this file), e.g.\n-- hl.bind(\"SUPER + G\", hl.dsp.exec_cmd(\"steam\"))\n");
+            }
+            Ok("~/.config/hypr/flakes/init.lua".into())
+        }
+        Step::CopyMonolith => {
+            let mut n = 0;
+            for f in ["monitors", "input", "cursor", "borders"] {
+                let src = hypr().join(format!("monolith/{f}.lua"));
+                if let Ok(t) = std::fs::read_to_string(&src) {
+                    let t: String = t.lines().filter(|l| !l.starts_with("-- monolith") && !l.contains("Changes here are replaced")).collect::<Vec<_>>().join("\n");
+                    let _ = std::fs::write(hypr().join(format!("flakes/{f}.lua")), format!("-- Copied from Monolith by flakes-install.\n{t}\n"));
+                    n += 1;
+                }
+            }
+            Ok(format!("{n} files"))
+        }
+        Step::FlakesLua => {
+            let text = if o.use_mine { std::fs::read_to_string(hypr().join("hyprland.lua")).ok().map(|t| flakes_from_mine(&t)) } else { None };
+            let text = match text { Some(t) => t, None => std::fs::read_to_string(d.join("hypr/base.lua")).map_err(|e| e.to_string())? };
+            std::fs::write(hypr().join("flakes.lua"), text).map_err(|e| e.to_string())?;
+            Ok("~/.config/hypr/flakes.lua".into())
+        }
+        Step::Config => {
+            let presets = config::all_presets();
+            let mut cfg = config::Config::load();
+            if let Some(p) = presets.get(o.preset) { cfg.apply_preset(p); }
+            if cfg.wallpaper.current.is_empty() { cfg.wallpaper.current = "live:snow".into(); }
+            cfg.save();
+            Ok(cfg.preset.clone())
+        }
+        Step::HidePlain => sudo("mkdir -p /etc/flakes && touch /etc/flakes/hide-hyprland && /usr/lib/flakes/hide-sessions").map(|_| "done".into()),
+        Step::LoginTheme => sudo("mkdir -p /etc/sddm.conf.d && printf '# Flakes: the NanoOS login screen (flakes-install)\\n[Theme]\\nCurrent=breeze\\nCursorTheme=breeze_cursors\\n' > /etc/sddm.conf.d/20-flakes.conf \
+              && if [ -f /usr/share/wallpapers/NanoOS-Frost/contents/images/3840x2160.jpg ] && ! grep -q NanoOS /usr/share/sddm/themes/breeze/theme.conf.user 2>/dev/null; then printf '[General]\\ntype=image\\nbackground=/usr/share/wallpapers/NanoOS-Frost/contents/images/3840x2160.jpg\\n' > /usr/share/sddm/themes/breeze/theme.conf.user; fi")
+            .map(|_| "Breeze with the NanoOS look".into()),
+        Step::MonolithEntry => sudo("printf '[Desktop Entry]\\nName=Hyprland (Monolith)\\nComment=Hyprland with Monolith (written by flakes-install)\\nExec=start-hyprland\\nType=Application\\nDesktopNames=Hyprland\\n' > /usr/share/wayland-sessions/hyprland-monolith.desktop")
+            .map(|_| "added".into()),
+    }
+}
+
+// ------------------------------------------------------------ the GUI
+
+#[derive(PartialEq)]
+enum Screen { Welcome, Options, Summary, Work, Done }
+
+struct App {
+    screen: Screen,
+    found: Found,
+    opts: Opts,
+    cursor: usize,
+    plan: Vec<Step>,
+    results: Vec<Option<Result<String, String>>>,
+    current: usize,
+    started: Instant,
+    quit: bool,
+}
+
+fn header(f: &mut Frame, area: Rect, t: f32) {
+    let colors = [ICE, VIOLET, ICE, VIOLET, ICE];
+    let lines: Vec<Line> = FLAKE.iter().enumerate().map(|(i, l)| {
+        // a slow shimmer down the snowflake
+        let on = ((t * 2.0) as usize + i) % 5 == 0;
+        Line::from(Span::styled(*l, Style::default().fg(if on { Color::White } else { colors[i] }).add_modifier(Modifier::BOLD)))
+    }).chain([
+        Line::from(""),
+        Line::from(vec![Span::styled("Flakes", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)), Span::styled("  the NanoOS shell for Hyprland", Style::default().fg(DIM))]),
+    ]).collect();
+    f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
+}
+
+fn panel(title: &str) -> Block<'_> {
+    Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(Color::Rgb(60, 80, 110)))
+        .title(Span::styled(format!(" {title} "), Style::default().fg(ICE).add_modifier(Modifier::BOLD)))
+}
+
+fn check(ok: bool, text: String, note: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(if ok { "  ✔ " } else { "  ✖ " }, Style::default().fg(if ok { GOOD } else { BAD }).add_modifier(Modifier::BOLD)),
+        Span::raw(text),
+        Span::styled(format!("  {note}"), Style::default().fg(DIM)),
+    ])
+}
+
+fn keys(f: &mut Frame, area: Rect, text: &str) {
+    f.render_widget(Paragraph::new(Line::from(Span::styled(text.to_string(), Style::default().fg(DIM)))).alignment(Alignment::Center), area);
+}
+
+impl App {
+    fn options(&self) -> Vec<(String, bool, bool)> {
+        // (label, on, available)
+        let f = &self.found;
+        let presets = config::all_presets();
+        let pname = presets.get(self.opts.preset).map(|p| format!("{}: {}", p.name, p.description)).unwrap_or_default();
+        vec![
+            ("Use my Hyprland settings (hyprland.lua, without Monolith's line)".into(), self.opts.use_mine, f.hypr_lua),
+            ("Copy my monitors, keyboard and cursor from Monolith".into(), self.opts.copy_monolith, f.monolith),
+            ("Hide the plain \"Hyprland\" login entries".into(), self.opts.hide_plain, true),
+            ("NanoOS login screen theme".into(), self.opts.login_theme, true),
+            ("Keep a \"Hyprland (Monolith)\" login entry".into(), self.opts.monolith_entry, f.monolith),
+            (format!("Preset  ◀ {pname} ▶"), true, true),
+        ]
+    }
+
+    fn toggle(&mut self, i: usize, dir: i32) {
+        let n = config::all_presets().len().max(1);
+        match i {
+            0 => self.opts.use_mine = !self.opts.use_mine,
+            1 => self.opts.copy_monolith = !self.opts.copy_monolith,
+            2 => self.opts.hide_plain = !self.opts.hide_plain,
+            3 => self.opts.login_theme = !self.opts.login_theme,
+            4 => self.opts.monolith_entry = !self.opts.monolith_entry,
+            _ => self.opts.preset = (self.opts.preset as i32 + if dir == 0 { 1 } else { dir }).rem_euclid(n as i32) as usize,
+        }
+    }
+
+    fn draw(&self, f: &mut Frame) {
+        let t = self.started.elapsed().as_secs_f32();
+        let outer = f.area();
+        let area = Rect { x: outer.x + outer.width.saturating_sub(84) / 2, y: outer.y, width: outer.width.min(84), height: outer.height };
+        let [top, body, foot] = Layout::vertical([Constraint::Length(8), Constraint::Min(8), Constraint::Length(2)]).areas(area);
+        header(f, top, t);
+        match self.screen {
+            Screen::Welcome => {
+                let fd = &self.found;
+                let mut lines = vec![
+                    Line::from(""),
+                    check(fd.hyprland.is_some(), fd.hyprland.clone().unwrap_or_else(|| "Hyprland".into()), if fd.hyprland.is_some() { "" } else { "install hyprland first" }),
+                    check(fd.flakes, "Flakes is installed".into(), if fd.flakes { "flakes, flakes-wall, flakes-lock" } else { "sudo pacman -S flakes" }),
+                    check(true, if fd.monolith { "Monolith found".into() } else { "No other shell found".into() }, if fd.monolith { "it stays, with its own login entry" } else { "" }),
+                    check(true, format!("Your wallpapers: {} pictures, {} videos", fd.pictures, fd.videos), "they show up next to the NanoOS ones"),
+                ];
+                if fd.configured { lines.push(check(true, "Flakes is already set up".into(), "running this again refreshes it")); }
+                lines.extend([Line::from(""), Line::from("  Flakes gets its own login entry, \"Hyprland (Flakes)\". Nothing of yours is"), Line::from("  removed, and ~/.config/hypr is backed up first.")]);
+                f.render_widget(Paragraph::new(lines).block(panel("Welcome")).wrap(Wrap { trim: false }), body);
+                keys(f, foot, "Enter  next      u  uninstall      q  quit");
+            }
+            Screen::Options => {
+                let lines: Vec<Line> = self.options().into_iter().enumerate().map(|(i, (label, on, avail))| {
+                    let sel = i == self.cursor;
+                    let mark = if i == 5 { "  ❄ ".to_string() } else if !avail { "  ─ ".to_string() } else if on { "  ◉ ".to_string() } else { "  ○ ".to_string() };
+                    let style = if !avail { Style::default().fg(Color::DarkGray) } else if sel { Style::default().fg(Color::White).add_modifier(Modifier::BOLD) } else { Style::default() };
+                    Line::from(vec![Span::styled(if sel { "▌" } else { " " }, Style::default().fg(ICE)), Span::styled(mark, Style::default().fg(if on && avail { ICE } else { DIM })), Span::styled(label, style)])
+                }).collect();
+                let mut all = vec![Line::from("")];
+                for l in lines { all.push(l); all.push(Line::from("")); }
+                f.render_widget(Paragraph::new(all).block(panel("Your setup")), body);
+                keys(f, foot, "↑ ↓  choose      Space  on / off      ← →  preset      Enter  next      Esc  back");
+            }
+            Screen::Summary => {
+                let plan = steps(&self.opts, &self.found);
+                let mut lines = vec![Line::from(""), Line::from(Span::styled("  Flakes will:", Style::default().add_modifier(Modifier::BOLD)))];
+                for s in &plan {
+                    lines.push(Line::from(vec![Span::styled("    • ", Style::default().fg(ICE)), Span::raw(s.title()), Span::styled(if s.root() { "  (asks for your password)" } else { "" }, Style::default().fg(DIM))]));
+                }
+                lines.extend([Line::from(""), Line::from(Span::styled("  Monolith, hyprland.lua and your wallpapers are not changed.", Style::default().fg(DIM)))]);
+                f.render_widget(Paragraph::new(lines).block(panel("Ready")), body);
+                keys(f, foot, "Enter  set it up      Esc  back");
+            }
+            Screen::Work | Screen::Done => {
+                let [list, bar] = Layout::vertical([Constraint::Min(4), Constraint::Length(3)]).areas(body);
+                let spin = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][(t * 12.0) as usize % 10];
+                let lines: Vec<Line> = self.plan.iter().enumerate().map(|(i, s)| {
+                    let (mark, color, note) = match &self.results[i] {
+                        Some(Ok(n)) => ("✔", GOOD, n.clone()),
+                        Some(Err(e)) => ("✖", BAD, e.clone()),
+                        None if i == self.current && self.screen == Screen::Work => (spin, ICE, String::new()),
+                        None => ("·", DIM, String::new()),
+                    };
+                    Line::from(vec![Span::styled(format!("  {mark} "), Style::default().fg(color).add_modifier(Modifier::BOLD)), Span::raw(s.title()), Span::styled(format!("  {note}"), Style::default().fg(DIM))])
+                }).collect();
+                let mut all = vec![Line::from("")];
+                all.extend(lines);
+                if self.screen == Screen::Done {
+                    let failed = self.results.iter().any(|r| matches!(r, Some(Err(_))));
+                    all.extend([Line::from(""), Line::from(Span::styled(if failed { "  Some steps failed; the rest is set up." } else { "  All set! ❄" }, Style::default().fg(if failed { BAD } else { GOOD }).add_modifier(Modifier::BOLD))),
+                        Line::from("  Log out and pick \"Hyprland (Flakes)\" at the login screen."),
+                        Line::from(Span::styled("  SUPER + Space opens apps, SUPER + W wallpapers, SUPER + R shows off.", Style::default().fg(DIM)))]);
+                }
+                f.render_widget(Paragraph::new(all).block(panel(if self.screen == Screen::Done { "Done" } else { "Setting up" })), list);
+                let done = self.results.iter().filter(|r| r.is_some()).count();
+                let ratio = if self.plan.is_empty() { 1.0 } else { done as f64 / self.plan.len() as f64 };
+                f.render_widget(Gauge::default().block(Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(Color::Rgb(60, 80, 110))))
+                    .gauge_style(Style::default().fg(ICE).bg(Color::Rgb(20, 30, 48))).ratio(ratio).label(format!("{}%", (ratio * 100.0) as u32)), bar);
+                keys(f, foot, if self.screen == Screen::Done { "q  quit" } else { "" });
+            }
+        }
+    }
+}
+
+fn new_app() -> App {
+    let found = look();
+    let opts = Opts { use_mine: found.hypr_lua, copy_monolith: found.monolith, hide_plain: true, login_theme: true, monolith_entry: found.monolith, preset: 0 };
+    App { screen: Screen::Welcome, found, opts, cursor: 0, plan: vec![], results: vec![], current: 0, started: Instant::now(), quit: false }
+}
+
+fn interactive() -> std::io::Result<()> {
+    let mut app = new_app();
+    let mut term = ratatui::init();
+    while !app.quit {
+        term.draw(|f| app.draw(f))?;
+        if app.screen == Screen::Work {
+            if app.current >= app.plan.len() { app.screen = Screen::Done; continue; }
+            let step = app.plan[app.current].clone();
+            if step.root() && !app.plan[..app.current].iter().any(Step::root) {
+                // sudo asks for the password in the plain terminal
+                ratatui::restore();
+                println!("\n  Flakes needs your password for the login screen parts:");
+                let ok = Command::new("sudo").arg("-v").status().is_ok_and(|s| s.success());
+                term = ratatui::init();
+                if !ok {
+                    for i in app.current..app.plan.len() { if app.plan[i].root() { app.results[i] = Some(Err("needs your password".into())); } }
+                }
+            }
+            if app.results[app.current].is_none() {
+                std::thread::sleep(Duration::from_millis(180));
+                app.results[app.current] = Some(run_step(&step, &app.opts));
+            }
+            app.current += 1;
+            continue;
+        }
+        if !event::poll(Duration::from_millis(80))? { continue; }
+        let Event::Key(k) = event::read()? else { continue };
+        if k.kind != KeyEventKind::Press { continue; }
+        match (&app.screen, k.code) {
+            (_, KeyCode::Char('q')) if app.screen != Screen::Work => app.quit = true,
+            (Screen::Welcome, KeyCode::Enter) => app.screen = Screen::Options,
+            (Screen::Welcome, KeyCode::Char('u')) => { ratatui::restore(); return uninstall(); }
+            (Screen::Options, KeyCode::Up) => app.cursor = app.cursor.saturating_sub(1),
+            (Screen::Options, KeyCode::Down) => app.cursor = (app.cursor + 1).min(5),
+            (Screen::Options, KeyCode::Char(' ')) => { let c = app.cursor; app.toggle(c, 0); }
+            (Screen::Options, KeyCode::Left) if app.cursor == 5 => app.toggle(5, -1),
+            (Screen::Options, KeyCode::Right) if app.cursor == 5 => app.toggle(5, 1),
+            (Screen::Options, KeyCode::Enter) => app.screen = Screen::Summary,
+            (Screen::Options, KeyCode::Esc) => app.screen = Screen::Welcome,
+            (Screen::Summary, KeyCode::Esc) => app.screen = Screen::Options,
+            (Screen::Summary, KeyCode::Enter) => {
+                app.plan = steps(&app.opts, &app.found);
+                app.results = vec![None; app.plan.len()];
+                app.current = 0;
+                app.screen = Screen::Work;
+            }
+            (Screen::Done, KeyCode::Enter) | (Screen::Done, KeyCode::Esc) => app.quit = true,
+            _ => {}
+        }
+    }
+    ratatui::restore();
+    Ok(())
+}
+
+fn setup_user() -> std::io::Result<()> {
+    let f = look();
+    let o = Opts { use_mine: f.hypr_lua, copy_monolith: f.monolith, hide_plain: false, login_theme: false, monolith_entry: false, preset: 0 };
+    for s in steps(&o, &f).into_iter().filter(|s| !s.root()) {
+        if matches!(s, Step::Config) && config::config_path().exists() { continue; }
+        match run_step(&s, &o) { Ok(n) => println!("✔ {} {n}", s.title()), Err(e) => eprintln!("✖ {}: {e}", s.title()) }
+    }
+    Ok(())
+}
+
+fn uninstall() -> std::io::Result<()> {
+    println!("Taking the Flakes setup away (your settings in ~/.config/flakes stay).");
+    let _ = std::fs::remove_file(hypr().join("flakes.lua"));
+    let _ = std::fs::remove_file(hypr().join("flakes/init.lua"));
+    println!("✔ removed ~/.config/hypr/flakes.lua and flakes/init.lua (flakes/my-keys.lua stays)");
+    match sudo("rm -f /etc/flakes/hide-hyprland /etc/sddm.conf.d/20-flakes.conf; [ -x /usr/lib/flakes/hide-sessions ] && /usr/lib/flakes/hide-sessions --undo; if grep -q flakes-install /usr/share/wayland-sessions/hyprland-monolith.desktop 2>/dev/null; then rm -f /usr/share/wayland-sessions/hyprland-monolith.desktop; fi") {
+        Ok(()) => println!("✔ the login screen is back as it was"),
+        Err(e) => eprintln!("✖ login screen: {e}"),
+    }
+    Ok(())
+}
+
+/// Prints one screen as text (for checking the layout without a terminal).
+fn preview(which: &str) {
+    use ratatui::backend::TestBackend;
+    let mut app = new_app();
+    app.screen = match which { "options" => Screen::Options, "summary" => Screen::Summary, "done" => Screen::Done, _ => Screen::Welcome };
+    if app.screen == Screen::Done {
+        app.plan = steps(&app.opts, &app.found);
+        app.results = app.plan.iter().map(|s| Some(Ok(if s.root() { "done".to_string() } else { "ok".to_string() }))).collect();
+    }
+    let mut t = ratatui::Terminal::new(TestBackend::new(96, 32)).expect("terminal");
+    let _ = t.draw(|f| app.draw(f));
+    let buf = t.backend().buffer().clone();
+    for y in 0..buf.area.height {
+        let line: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect();
+        println!("{}", line.trim_end());
+    }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let r = match a.first().map(String::as_str) {
+        Some("--setup-user") => setup_user(),
+        Some("--uninstall") => uninstall(),
+        Some("--preview") => { preview(a.get(1).map(String::as_str).unwrap_or("welcome")); Ok(()) }
+        Some("-h") | Some("--help") => { println!("flakes-install [--setup-user | --uninstall]"); Ok(()) }
+        _ => interactive(),
+    };
+    if let Err(e) = r { eprintln!("flakes-install: {e}"); std::process::exit(1); }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn swaps_monolith_for_flakes() {
+        let t = "hl.config({})\nrequire(\"hyprland-gui\")\nrequire(\"monolith/init\")\n";
+        let o = super::flakes_from_mine(t);
+        assert!(o.contains("require(\"flakes/init\")") && !o.contains("monolith/init") && o.contains("hyprland-gui"));
+        assert!(super::flakes_from_mine("hl.config({})\n").ends_with("require(\"flakes/init\")\n"));
+    }
+}

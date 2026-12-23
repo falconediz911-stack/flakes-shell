@@ -437,8 +437,10 @@ fn handle(cmd: &str) {
     }
 }
 
-fn snapshot(id: &str, out: &str) -> Result<(), String> {
-    let (w, h) = (480, 270);
+fn snapshot(id: &str, out: &str) -> Result<(), String> { render(id, out, 480, 270, 18.6, 37.0) }
+
+/// A still picture of a live wallpaper, any size (the NanoOS wallpapers).
+fn render(id: &str, out: &str, w: i32, h: i32, hour: f32, time: f32) -> Result<(), String> {
     let frag = shaders::fragment(id).ok_or("no such live wallpaper")?;
     let pixels = fw::offscreen_gl(w, h, |_| unsafe {
         let gl = glow::Context::from_loader_function_cstr(gl_proc);
@@ -447,8 +449,8 @@ fn snapshot(id: &str, out: &str) -> Result<(), String> {
         gl.viewport(0, 0, w, h);
         gl.use_program(Some(p));
         gl.uniform_2_f32(gl.get_uniform_location(p, "uRes").as_ref(), w as f32, h as f32);
-        gl.uniform_1_f32(gl.get_uniform_location(p, "uTime").as_ref(), 37.0);
-        gl.uniform_1_f32(gl.get_uniform_location(p, "uHour").as_ref(), 18.6);
+        gl.uniform_1_f32(gl.get_uniform_location(p, "uTime").as_ref(), time);
+        gl.uniform_1_f32(gl.get_uniform_location(p, "uHour").as_ref(), hour);
         gl.bind_vertex_array(vao);
         gl.draw_arrays(glow::TRIANGLES, 0, 3);
         gl.finish();
@@ -458,7 +460,71 @@ fn snapshot(id: &str, out: &str) -> Result<(), String> {
     })??;
     let mut img = image::RgbaImage::from_raw(w as u32, h as u32, pixels).ok_or("bad pixels")?;
     image::imageops::flip_vertical_in_place(&mut img);
-    image::DynamicImage::ImageRgba8(img).to_rgb8().save(out).map_err(|e| e.to_string())
+    let rgb = image::DynamicImage::ImageRgba8(img).to_rgb8();
+    if out.ends_with(".jpg") {
+        let f = std::fs::File::create(out).map_err(|e| e.to_string())?;
+        image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(f), 94).encode_image(&rgb).map_err(|e| e.to_string())
+    } else {
+        rgb.save(out).map_err(|e| e.to_string())
+    }
+}
+
+/// The boot splash as a wallpaper: the white N on a deep gradient, with a glow.
+fn splash(out: &str, w: u32, h: u32) -> Result<(), String> {
+    let mut img = image::RgbImage::new(w, h);
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        let d = (((x as f32 - cx) / w as f32).powi(2) * 2.2 + ((y as f32 - cy) / h as f32).powi(2)).sqrt();
+        let g = (1.0 - d * 1.6).clamp(0.0, 1.0);
+        let base = [6.0 + 20.0 * g * g, 10.0 + 34.0 * g * g, 20.0 + 58.0 * g * g];
+        *p = image::Rgb([base[0] as u8, base[1] as u8, base[2] as u8]);
+    }
+    // the N mark (NanoOS logo, 256 view box) at 30% of the height
+    let size = h as f32 * 0.30;
+    let s = size / 160.0;
+    let ox = cx - 128.0 * s;
+    let oy = cy - 128.0 * s;
+    let polys: [&[(f32, f32)]; 3] = [
+        &[(48.0, 200.0), (48.0, 56.0), (96.0, 56.0), (150.0, 140.0), (150.0, 200.0), (102.0, 200.0), (48.0, 116.0)],
+        &[(160.0, 104.0), (208.0, 104.0), (208.0, 200.0), (160.0, 200.0)],
+        &[(160.0, 56.0), (208.0, 56.0), (208.0, 104.0), (160.0, 104.0)],
+    ];
+    let inside = |poly: &[(f32, f32)], x: f32, y: f32| {
+        let mut c = false;
+        let n = poly.len();
+        for i in 0..n {
+            let (a, b) = (poly[i], poly[(i + n - 1) % n]);
+            if (a.1 > y) != (b.1 > y) && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0 { c = !c; }
+        }
+        c
+    };
+    let mut mask = image::GrayImage::new(w, h);
+    let (x0, x1) = ((ox + 40.0 * s) as u32, (ox + 216.0 * s) as u32);
+    let (y0, y1) = ((oy + 48.0 * s) as u32, (oy + 208.0 * s) as u32);
+    for y in y0..y1.min(h) {
+        for x in x0..x1.min(w) {
+            // 4x supersampling for smooth edges
+            let mut cov = 0u32;
+            for (sx, sy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                let (lx, ly) = (((x as f32 + sx) - ox) / s, ((y as f32 + sy) - oy) / s);
+                if polys.iter().any(|p| inside(p, lx, ly)) { cov += 1; }
+            }
+            mask.put_pixel(x, y, image::Luma([(cov * 255 / 4) as u8]));
+        }
+    }
+    // glow: a blurred copy of the mark, tinted ice blue
+    let small = image::imageops::resize(&mask, w / 8, h / 8, image::imageops::FilterType::Triangle);
+    let glow = image::imageops::resize(&image::imageops::blur(&small, 6.0), w, h, image::imageops::FilterType::Triangle);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        let g = glow.get_pixel(x, y)[0] as f32 / 255.0;
+        let m = mask.get_pixel(x, y)[0] as f32 / 255.0;
+        let mut c = [p[0] as f32, p[1] as f32, p[2] as f32];
+        for (i, t) in [102.0f32, 199.0, 232.0].iter().enumerate() { c[i] += t * g * 0.55; }
+        for i in 0..3 { c[i] = c[i] * (1.0 - m) + 255.0 * m; }
+        *p = image::Rgb([c[0].min(255.0) as u8, c[1].min(255.0) as u8, c[2].min(255.0) as u8]);
+    }
+    let f = std::fs::File::create(out).map_err(|e| e.to_string())?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(f), 95).encode_image(&img).map_err(|e| e.to_string())
 }
 
 fn send(cmd: &str) -> bool {
@@ -470,6 +536,14 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("snapshot") if args.len() >= 3 => {
             if let Err(e) = snapshot(&args[1], &args[2]) { eprintln!("flakes-wall: {e}"); std::process::exit(1); }
+            return;
+        }
+        Some("render") if args.len() >= 3 => {
+            // render ID OUT [W H HOUR TIME]
+            let n = |i: usize, d: f32| args.get(i).and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+            let r = if args[1] == "splash" { splash(&args[2], n(3, 3840.0) as u32, n(4, 2160.0) as u32) }
+                    else { render(&args[1], &args[2], n(3, 3840.0) as i32, n(4, 2160.0) as i32, n(5, 18.6), n(6, 37.0)) };
+            if let Err(e) = r { eprintln!("flakes-wall: {e}"); std::process::exit(1); }
             return;
         }
         Some("set") if args.len() >= 2 => {

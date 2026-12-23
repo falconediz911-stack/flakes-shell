@@ -1,0 +1,11 @@
+[package]
+name = "flakes-install"
+version = "1.0.0"
+description = "Sets up Flakes for Hyprland in a terminal GUI: login entries, config, presets"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ratatui = "0.30"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"

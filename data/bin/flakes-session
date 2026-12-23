@@ -1,0 +1,6 @@
+#!/bin/sh
+# The "Hyprland (Flakes)" login entry: Hyprland with ~/.config/hypr/flakes.lua.
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/flakes.lua"
+# first login: write this user's Flakes config (keeps any Hyprland config)
+[ -f "$cfg" ] || flakes-install --setup-user >/dev/null 2>&1
+exec start-hyprland -- --config "$cfg"
