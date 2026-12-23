@@ -203,14 +203,17 @@ impl App {
 }
 
 const KEYS: &[(&str, &str)] = &[
-    ("SUPER + Enter", "Terminal"), ("SUPER + Space", "Launcher"), ("SUPER + Q", "Close the window"),
-    ("SUPER + E", "Files"), ("SUPER + B", "Browser"), ("SUPER + V", "Clipboard history"),
-    ("SUPER + W", "Wallpaper carousel"), ("SUPER + N", "Notifications and quick settings"), ("SUPER + Tab", "Workspace overview"),
-    ("SUPER + F", "Fullscreen"), ("SUPER + T", "Float the window"), ("SUPER + 1-9", "Go to a workspace"),
-    ("SUPER + SHIFT + 1-9", "Move the window there"), ("SUPER + arrows", "Move the focus"), ("SUPER + L", "Lock"),
-    ("SUPER + Escape", "Power menu"), ("SUPER + R", "Rice mode (just the widgets, for screenshots)"),
-    ("Print", "Screenshot an area or a window"), ("SHIFT + Print", "Screenshot the whole screen"), ("SUPER + SHIFT + S", "Area to the clipboard"),
-    ("Media keys", "Volume, brightness, play and pause, with popups"),
+    ("SUPER + Q  or  SUPER + Enter", "Terminal"), ("SUPER + C", "Close the window"), ("SUPER + R, Space or Z", "Launcher"),
+    ("SUPER + E", "Files"), ("SUPER + B", "Browser"), ("SUPER + U", "Flakes Settings"), ("SUPER + P", "This list of keys"),
+    ("SUPER + Escape", "Task manager"), ("SUPER + V, N or D", "Quick settings and notifications"), ("SUPER + ALT + V", "Clipboard history"),
+    ("SUPER + W", "Wallpaper carousel"), ("SUPER + TAB or O", "Workspace overview"), ("SUPER + A", "Rice mode (just the widgets, for screenshots)"),
+    ("SUPER + SHIFT + A", "Arrange the widgets"), ("SUPER + H", "Restart Flakes"), ("SUPER + L", "Lock"), ("SUPER + M  or  CTRL + ALT + Delete", "Power menu"),
+    ("SUPER + SHIFT + E", "Log out right away"), ("SUPER + F", "Fullscreen"), ("SUPER + T  or  SUPER + SHIFT + F", "Maximize"),
+    ("SUPER + SHIFT + T", "Float the window"), ("ALT + TAB", "Next window"), ("SUPER + arrows, J, K", "Move the focus"),
+    ("SUPER + CTRL + arrows or H J K L", "Move the window"), ("SUPER + SHIFT + arrows", "Focus the next monitor"),
+    ("SUPER + 1-0", "Go to a workspace"), ("SUPER + SHIFT or CTRL + 1-0", "Move the window there"), ("SUPER + mouse wheel", "Next or previous workspace"),
+    ("SUPER + minus / equal", "Narrower or wider"), ("Print  or  SUPER + SHIFT + S", "Screenshot an area or a window"), ("SUPER + S", "Area to the clipboard"),
+    ("CTRL + Print  or  SUPER + Print", "Screenshot the whole screen"), ("Media keys", "Volume, brightness, music, with popups"),
 ];
 
 fn desktop_apps() -> Vec<(String, String)> {
@@ -265,6 +268,8 @@ fn main() -> Result<(), slint::PlatformError> {
     shell.set_footer(&format!("Flakes {}", env!("CARGO_PKG_VERSION")));
     let app = Rc::new(App { shell, cfg: RefCell::new(Config::load()) });
     app.build();
-    app.shell.show_page("Look");
+    let args: Vec<String> = std::env::args().collect();
+    let page = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| "Look".into());
+    app.shell.show_page(&page);
     app.shell.run()
 }

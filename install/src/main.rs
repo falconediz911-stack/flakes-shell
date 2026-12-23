@@ -39,6 +39,8 @@ fn hypr() -> PathBuf { home().join(".config/hypr") }
 /// Where Flakes keeps its files: the package, or the source tree when testing.
 fn data() -> PathBuf {
     if let Ok(d) = std::env::var("FLAKES_DATA") { return d.into(); }
+    let local = home().join(".local/share/flakes");
+    if local.join("hypr/init.lua").exists() { return local; }
     let sys = PathBuf::from("/usr/share/flakes");
     if sys.join("hypr/init.lua").exists() { return sys; }
     std::env::current_exe().ok().and_then(|e| e.ancestors().nth(3).map(|p| p.join("flakes/data"))).filter(|p| p.join("hypr/init.lua").exists()).unwrap_or(sys)
@@ -103,7 +105,7 @@ struct Opts {
 }
 
 #[derive(Clone)]
-enum Step { Backup, InitLua, CopyMonolith, FlakesLua, Config, HidePlain, LoginTheme, MonolithEntry }
+enum Step { Backup, InitLua, CopyMonolith, FlakesLua, Config, System, HidePlain, LoginTheme, MonolithEntry }
 
 impl Step {
     fn title(&self) -> &'static str {
@@ -113,22 +115,43 @@ impl Step {
             Step::CopyMonolith => "Your monitors, keyboard and cursor",
             Step::FlakesLua => "The Flakes Hyprland config",
             Step::Config => "Your preset",
+            Step::System => "Login entry, lock screen password check, pacman hook",
             Step::HidePlain => "Hide the plain Hyprland login entries",
             Step::LoginTheme => "NanoOS login screen",
             Step::MonolithEntry => "\"Hyprland (Monolith)\" login entry",
         }
     }
-    fn root(&self) -> bool { matches!(self, Step::HidePlain | Step::LoginTheme | Step::MonolithEntry) }
+    fn root(&self) -> bool { matches!(self, Step::System | Step::HidePlain | Step::LoginTheme | Step::MonolithEntry) }
 }
 
 fn steps(o: &Opts, f: &Found) -> Vec<Step> {
     let mut v = vec![Step::Backup, Step::InitLua];
     if o.copy_monolith && f.monolith { v.push(Step::CopyMonolith); }
     v.extend([Step::FlakesLua, Step::Config]);
+    // without a package, flakes-install puts the system files in place itself
+    if needs_system() { v.push(Step::System); }
     if o.hide_plain { v.push(Step::HidePlain); }
     if o.login_theme { v.push(Step::LoginTheme); }
     if o.monolith_entry && f.monolith { v.push(Step::MonolithEntry); }
     v
+}
+
+/// flakes-session next to this program (~/.local/bin), else on the PATH.
+fn session_exec() -> String {
+    std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("flakes-session"))).filter(|p| p.exists())
+        .map(|p| p.display().to_string()).unwrap_or_else(|| "flakes-session".into())
+}
+
+fn session_text() -> String {
+    format!("[Desktop Entry]\nName=Hyprland (Flakes)\nComment=Hyprland with Flakes (installed by flakes-install)\nExec={}\nType=Application\nDesktopNames=Hyprland\nKeywords=tiling;wayland;compositor;flakes;\n", session_exec())
+}
+
+fn needs_system() -> bool {
+    let cur = std::fs::read_to_string("/usr/share/wayland-sessions/hyprland-flakes.desktop").unwrap_or_default();
+    // a package ships them; else they must match this install
+    !(cur.contains("Exec=flakes-session") || cur == session_text())
+        || !Path::new("/etc/pam.d/flakes-lock").exists()
+        || !Path::new("/usr/lib/flakes/hide-sessions").exists()
 }
 
 fn sudo(script: &str) -> Result<(), String> {
@@ -202,6 +225,18 @@ fn run_step(s: &Step, o: &Opts) -> Result<String, String> {
             if cfg.wallpaper.current.is_empty() { cfg.wallpaper.current = "live:snow".into(); }
             cfg.save();
             Ok(cfg.preset.clone())
+        }
+        Step::System => {
+            let tmp = std::env::temp_dir().join(format!("flakes-session-{}.desktop", std::process::id()));
+            std::fs::write(&tmp, session_text()).map_err(|e| e.to_string())?;
+            let q = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "'\\''"));
+            let r = sudo(&format!(
+                "install -Dm644 {} /usr/share/wayland-sessions/hyprland-flakes.desktop && install -Dm644 {} /etc/pam.d/flakes-lock \
+                 && install -Dm755 {} /usr/lib/flakes/hide-sessions && install -Dm644 {} /usr/share/libalpm/hooks/90-flakes-hide-hyprland.hook \
+                 && mkdir -p /etc/flakes && touch /etc/flakes/installed-by-flakes-install",
+                q(&tmp), q(&d.join("pam/flakes-lock")), q(&d.join("bin/hide-sessions")), q(&d.join("hooks/90-flakes-hide-hyprland.hook"))));
+            let _ = std::fs::remove_file(&tmp);
+            r.map(|_| "Hyprland (Flakes) at the login screen".into())
         }
         Step::HidePlain => sudo("mkdir -p /etc/flakes && touch /etc/flakes/hide-hyprland && /usr/lib/flakes/hide-sessions").map(|_| "done".into()),
         Step::LoginTheme => sudo("mkdir -p /etc/sddm.conf.d && printf '# Flakes: the NanoOS login screen (flakes-install)\\n[Theme]\\nCurrent=breeze\\nCursorTheme=breeze_cursors\\n' > /etc/sddm.conf.d/20-flakes.conf \
@@ -436,7 +471,9 @@ fn uninstall() -> std::io::Result<()> {
     let _ = std::fs::remove_file(hypr().join("flakes.lua"));
     let _ = std::fs::remove_file(hypr().join("flakes/init.lua"));
     println!("✔ removed ~/.config/hypr/flakes.lua and flakes/init.lua (flakes/my-keys.lua stays)");
-    match sudo("rm -f /etc/flakes/hide-hyprland /etc/sddm.conf.d/20-flakes.conf; [ -x /usr/lib/flakes/hide-sessions ] && /usr/lib/flakes/hide-sessions --undo; if grep -q flakes-install /usr/share/wayland-sessions/hyprland-monolith.desktop 2>/dev/null; then rm -f /usr/share/wayland-sessions/hyprland-monolith.desktop; fi") {
+    match sudo("rm -f /etc/flakes/hide-hyprland /etc/sddm.conf.d/20-flakes.conf; [ -x /usr/lib/flakes/hide-sessions ] && /usr/lib/flakes/hide-sessions --undo; \
+                if grep -q flakes-install /usr/share/wayland-sessions/hyprland-monolith.desktop 2>/dev/null; then rm -f /usr/share/wayland-sessions/hyprland-monolith.desktop; fi; \
+                if [ -e /etc/flakes/installed-by-flakes-install ]; then rm -f /usr/share/wayland-sessions/hyprland-flakes.desktop /etc/pam.d/flakes-lock /usr/lib/flakes/hide-sessions /usr/share/libalpm/hooks/90-flakes-hide-hyprland.hook /etc/flakes/installed-by-flakes-install; rmdir /usr/lib/flakes /etc/flakes 2>/dev/null; fi; true") {
         Ok(()) => println!("✔ the login screen is back as it was"),
         Err(e) => eprintln!("✖ login screen: {e}"),
     }

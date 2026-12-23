@@ -34,8 +34,9 @@ pub fn list(cfg: &Config, tab: i32) -> Vec<Wall> {
     let mut v = vec![];
     match tab {
         0 => {
-            for d in ["/usr/share/flakes/wallpapers", "/usr/share/backgrounds/nanoos"] {
-                files(Path::new(d), 1, &mut |p| if IMAGE_EXT.contains(&ext(p).as_str()) { v.push(Wall { name: pretty(p), path: p.to_string_lossy().into(), kind: Kind::Image }) });
+            let local = crate::config::home().join(".local/share/flakes/wallpapers");
+            for d in [local.to_string_lossy().into_owned(), "/usr/share/flakes/wallpapers".into(), "/usr/share/backgrounds/nanoos".into()] {
+                files(Path::new(&d), 1, &mut |p| if IMAGE_EXT.contains(&ext(p).as_str()) { v.push(Wall { name: pretty(p), path: p.to_string_lossy().into(), kind: Kind::Image }) });
             }
             if let Ok(rd) = std::fs::read_dir("/usr/share/wallpapers") {
                 let mut sets: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("NanoOS"))).collect();
@@ -88,7 +89,8 @@ pub fn thumb_path(path: &str) -> PathBuf {
 pub fn thumbnail(w: &Wall) -> Option<PathBuf> {
     if w.kind == Kind::Live {
         let id = w.path.trim_start_matches("live:");
-        for p in [format!("/usr/share/flakes/live/{id}.jpg"), cache_dir().join(format!("live-{id}.jpg")).to_string_lossy().into_owned()] {
+        let local = crate::config::home().join(format!(".local/share/flakes/live/{id}.jpg")).to_string_lossy().into_owned();
+        for p in [local, format!("/usr/share/flakes/live/{id}.jpg"), cache_dir().join(format!("live-{id}.jpg")).to_string_lossy().into_owned()] {
             if Path::new(&p).exists() { return Some(PathBuf::from(p)); }
         }
         // flakes-wall can draw one

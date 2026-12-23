@@ -1288,6 +1288,18 @@ pub fn command(cmd: &str) {
             let apps = a.cfg.borrow().apps.clone();
             hypr::exec(match first { "terminal" => &apps.terminal, "files" => &apps.files, _ => &apps.browser });
         }
+        "tasks" => {
+            let term = a.cfg.borrow().apps.terminal.clone();
+            let cmd = ["missioncenter", "plasma-systemmonitor", "gnome-system-monitor"].into_iter().find(|c| sys::have(c)).map(String::from)
+                .unwrap_or_else(|| format!("{term} -e btop"));
+            hypr::exec(&cmd);
+        }
+        "keys" => sys::spawn("flakes-settings", &["--page", "Keys"]),
+        "restart" => {
+            // a fresh Flakes, started by Hyprland, once this one is gone
+            hypr::exec("sh -c 'sleep 0.8; exec flakes'");
+            let _ = slint::quit_event_loop();
+        }
         "lock" => sys::spawn("flakes-lock", &[]),
         "settings" => sys::spawn("flakes-settings", &[]),
         "screenshot" => a.screenshot(if arg.is_empty() { "area" } else { arg }),

@@ -107,7 +107,7 @@ pub struct AppsCfg {
     pub browser: String,
 }
 impl Default for AppsCfg {
-    fn default() -> Self { AppsCfg { terminal: "kitty".into(), files: "dolphin".into(), browser: "firefox".into() } }
+    fn default() -> Self { AppsCfg { terminal: "kitty".into(), files: "xdg-open ~".into(), browser: "firefox".into() } }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
