@@ -1,0 +1,251 @@
+import { Theme, Icons, Icon, Label, Glass, IconButton } from "theme.slint";
+
+export struct Workspace { id: int, active: bool, occupied: bool, urgent: bool }
+export struct TrayItem { id: string, icon: image, title: string }
+
+export global BarData {
+    in property <[Workspace]> workspaces;
+    in property <string> title;
+    in property <image> title-icon;
+    in property <string> clock: "00:00";
+    in property <string> date;
+    in property <[TrayItem]> tray;
+    // "wifi", "ethernet" or "" (offline)
+    in property <string> net-kind;
+    in property <int> net-strength;
+    in property <string> net-name;
+    in property <bool> bt-on;
+    in property <int> volume: 50;
+    in property <bool> muted;
+    in property <int> battery: -1;
+    in property <bool> charging;
+    in property <string> profile: "balanced";
+    in property <int> notif-count;
+    in property <bool> dnd;
+    in property <bool> playing;
+    in property <string> media-title;
+    in property <[float]> viz;
+    in property <bool> recording;
+    callback workspace(int);
+    callback workspace-scroll(int);
+    callback launcher();
+    callback overview();
+    callback clock-clicked();
+    callback tray-activate(string, length, length);
+    callback tray-menu(string, length, length);
+    callback volume-scroll(int);
+    callback volume-clicked();
+    callback control();
+    callback power();
+    callback media-toggle();
+    callback wallpapers();
+}
+
+component WorkspacePills inherits HorizontalLayout {
+    spacing: 6px;
+    alignment: start;
+    for ws in BarData.workspaces: Rectangle {
+        width: ws.active ? 30px : 12px;
+        height: 12px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 6px;
+        background: ws.urgent ? Theme.danger : ws.active ? Theme.accent : ws.occupied ? Theme.text.with-alpha(0.55) : Theme.text.with-alpha(0.18);
+        animate width { duration: Theme.med; easing: cubic-bezier(0.2, 1.5, 0.35, 1); }
+        animate background { duration: Theme.med; }
+        Rectangle {
+            visible: ws.active;
+            width: parent.width + 8px;
+            height: parent.height + 8px;
+            border-radius: self.height / 2;
+            background: Theme.accent.with-alpha(0.18);
+        }
+        TouchArea {
+            width: parent.width + 6px;
+            height: 28px;
+            clicked => { BarData.workspace(ws.id); }
+        }
+    }
+}
+
+component Visualizer inherits HorizontalLayout {
+    spacing: 2px;
+    alignment: center;
+    for v in BarData.viz: Rectangle {
+        width: 3px;
+        height: max(3px, 22px * v);
+        y: (parent.height - self.height) / 2;
+        border-radius: 1.5px;
+        background: @linear-gradient(0deg, Theme.accent 0%, Theme.accent2 100%);
+        animate height { duration: 70ms; }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <bool> hover-glow: true;
+    callback clicked();
+    height: 32px;
+    border-radius: 16px;
+    background: ta.has-hover && hover-glow ? #ffffff12 : transparent;
+    animate background { duration: Theme.fast; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    @children
+}
+
+export component Bar inherits Window {
+    // false until mapped; then the bar slides in.
+    in property <bool> shown: false;
+    in property <bool> at-bottom: false;
+    in property <bool> floating: true;
+    background: transparent;
+    default-font-family: Theme.font;
+
+    panel := Glass {
+        x: root.floating ? 10px : 0;
+        width: root.width - (root.floating ? 20px : 0);
+        height: root.height - (root.floating ? 10px : 0);
+        y: !root.shown || Theme.rice-mode ? (root.at-bottom ? root.height + 20px : -root.height - 20px) : (root.at-bottom ? 0 : (root.floating ? 10px : 0));
+        border-radius: root.floating ? Theme.radius : 0;
+        opacity: root.shown && !Theme.rice-mode ? 1 : 0;
+        animate y { duration: Theme.long; easing: cubic-bezier(0.16, 1.1, 0.3, 1); }
+        animate opacity { duration: Theme.med; }
+
+        // left
+        HorizontalLayout {
+            x: 10px;
+            height: parent.height;
+            width: parent.width * 0.38;
+            spacing: 14px;
+            alignment: start;
+            Chip {
+                width: 36px;
+                clicked => { BarData.launcher(); }
+                Icon { image: Icons.nanoos; tint: Theme.accent; width: 18px; height: 16px; }
+            }
+            TouchArea {
+                width: pills.preferred-width + 8px;
+                scroll-event(e) => { BarData.workspace-scroll(e.delta-y > 0 ? -1 : 1); accept }
+                pills := WorkspacePills { height: parent.height; }
+            }
+            if BarData.title != "": HorizontalLayout {
+                spacing: 8px;
+                Icon { image: BarData.title-icon; colorize: transparent; width: 18px; y: (parent.height - self.height) / 2; }
+                Label { text: BarData.title; color: Theme.subtext; max-width: 360px; }
+            }
+        }
+
+        // centre
+        clock := Chip {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: clock-row.preferred-width + 24px;
+            clicked => { BarData.clock-clicked(); }
+            clock-row := HorizontalLayout {
+                spacing: 10px;
+                alignment: center;
+                if BarData.recording: Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.danger; y: (parent.height - self.height) / 2; }
+                Label { text: BarData.clock; font-size: 15px; font-weight: 700; }
+                Label { text: BarData.date; color: Theme.subtext; font-size: 12px; }
+            }
+        }
+
+        // right
+        HorizontalLayout {
+            x: parent.width - self.width - 8px;
+            height: parent.height;
+            spacing: 4px;
+            alignment: end;
+            if BarData.playing: Chip {
+                width: media-row.preferred-width + 20px;
+                clicked => { BarData.media-toggle(); }
+                media-row := HorizontalLayout {
+                    spacing: 8px;
+                    Visualizer { width: 70px; }
+                    Label { text: BarData.media-title; color: Theme.subtext; font-size: 12px; max-width: 220px; }
+                }
+            }
+            for t in BarData.tray: Chip {
+                width: 32px;
+                Image { source: t.icon; width: 18px; height: 18px; image-fit: contain; }
+                TouchArea {
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            if e.button == PointerEventButton.right { BarData.tray-menu(t.id, self.absolute-position.x, self.absolute-position.y); }
+                            else { BarData.tray-activate(t.id, self.absolute-position.x, self.absolute-position.y); }
+                        }
+                    }
+                }
+            }
+            Chip {
+                width: status.preferred-width + 22px;
+                clicked => { BarData.control(); }
+                status := HorizontalLayout {
+                    spacing: 12px;
+                    alignment: center;
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        image: BarData.net-kind == "wifi" ? Icons.wifi : BarData.net-kind == "ethernet" ? Icons.ethernet : Icons.wifi-off;
+                        tint: BarData.net-kind == "" ? Theme.subtext : Theme.text;
+                    }
+                    if BarData.bt-on: Icon { y: (parent.height - self.height) / 2; image: Icons.bluetooth; width: 16px; }
+                    TouchArea {
+                        width: vol-row.preferred-width;
+                        scroll-event(e) => { BarData.volume-scroll(e.delta-y > 0 ? 1 : -1); accept }
+                        clicked => { BarData.volume-clicked(); }
+                        vol-row := HorizontalLayout {
+                            spacing: 5px;
+                            Icon {
+                                y: (parent.height - self.height) / 2;
+                                image: BarData.muted || BarData.volume == 0 ? Icons.volume-mute : BarData.volume < 45 ? Icons.volume-low : Icons.volume;
+                            }
+                            Label { text: BarData.muted ? "Muted" : BarData.volume + "%"; font-size: 12px; color: Theme.subtext; }
+                        }
+                    }
+                    if BarData.battery >= 0: HorizontalLayout {
+                        spacing: 5px;
+                        Rectangle {
+                            width: 24px;
+                            height: 12px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 3px;
+                            border-width: 1.5px;
+                            border-color: Theme.text.with-alpha(0.8);
+                            Rectangle {
+                                x: 2px;
+                                width: (parent.width - 4px) * BarData.battery / 100;
+                                height: parent.height - 4px;
+                                border-radius: 1.5px;
+                                background: BarData.charging ? Theme.good : BarData.battery < 20 ? Theme.danger : Theme.text;
+                            }
+                        }
+                        Label { text: BarData.battery + "%"; font-size: 12px; color: Theme.subtext; }
+                    }
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        width: 16px;
+                        image: BarData.profile == "performance" ? Icons.bolt : BarData.profile == "power-saver" ? Icons.leaf : Icons.balance;
+                        tint: BarData.profile == "performance" ? Theme.warn : Theme.subtext;
+                    }
+                }
+            }
+            Chip {
+                width: 36px;
+                clicked => { BarData.control(); }
+                Icon { image: BarData.dnd ? Icons.bell-off : Icons.bell; tint: BarData.notif-count > 0 ? Theme.accent : Theme.text; }
+                if BarData.notif-count > 0: Rectangle {
+                    x: parent.width - 14px;
+                    y: 4px;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.accent2;
+                }
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.power;
+                tint: Theme.danger;
+                clicked => { BarData.power(); }
+            }
+        }
+    }
+}

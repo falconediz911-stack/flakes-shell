@@ -1,0 +1,250 @@
+// Flakes: shared theme, icons and building blocks.
+// Colours are set from Rust (from the wallpaper or a preset) and faded there.
+
+export global Theme {
+    in-out property <color> base: #0c1424;
+    in-out property <color> surface: #16223a;
+    in-out property <color> surface2: #22304f;
+    in-out property <color> text: #e8f1ff;
+    in-out property <color> subtext: #9fb3c8;
+    in-out property <color> accent: #7cc4ff;
+    in-out property <color> accent2: #b39cff;
+    in-out property <color> on-accent: #0c1424;
+    in-out property <color> danger: #ff6b81;
+    in-out property <color> good: #7ee0a8;
+    in-out property <color> warn: #ffc56b;
+    // How solid the glass panels are (Hyprland blurs what shows through).
+    in-out property <float> glass: 0.70;
+    in-out property <length> radius: 16px;
+    // 1 = normal; 0.5 = twice as fast; 2 = slow and dreamy.
+    in-out property <float> slow: 1.0;
+    in-out property <string> font: "Inter";
+    in-out property <bool> rice-mode: false;
+    out property <color> panel: base.with-alpha(glass);
+    out property <color> line: #ffffff16;
+    out property <duration> fast: 140ms * slow;
+    out property <duration> med: 260ms * slow;
+    out property <duration> long: 520ms * slow;
+}
+
+export global Icons {
+    out property <image> nanoos: @image-url("icons/nanoos-n.svg");
+    out property <image> search: @image-url("icons/search.svg");
+    out property <image> wifi: @image-url("icons/wifi.svg");
+    out property <image> wifi-off: @image-url("icons/wifi-off.svg");
+    out property <image> ethernet: @image-url("icons/ethernet.svg");
+    out property <image> bluetooth: @image-url("icons/bluetooth.svg");
+    out property <image> volume: @image-url("icons/volume.svg");
+    out property <image> volume-low: @image-url("icons/volume-low.svg");
+    out property <image> volume-mute: @image-url("icons/volume-mute.svg");
+    out property <image> mic: @image-url("icons/mic.svg");
+    out property <image> bell: @image-url("icons/bell.svg");
+    out property <image> bell-off: @image-url("icons/bell-off.svg");
+    out property <image> power: @image-url("icons/power.svg");
+    out property <image> lock: @image-url("icons/lock.svg");
+    out property <image> logout: @image-url("icons/logout.svg");
+    out property <image> moon: @image-url("icons/moon.svg");
+    out property <image> restart: @image-url("icons/restart.svg");
+    out property <image> sun: @image-url("icons/sun.svg");
+    out property <image> gamepad: @image-url("icons/gamepad.svg");
+    out property <image> bolt: @image-url("icons/bolt.svg");
+    out property <image> leaf: @image-url("icons/leaf.svg");
+    out property <image> balance: @image-url("icons/balance.svg");
+    out property <image> play: @image-url("icons/play.svg");
+    out property <image> pause: @image-url("icons/pause.svg");
+    out property <image> next: @image-url("icons/next.svg");
+    out property <image> prev: @image-url("icons/prev.svg");
+    out property <image> close: @image-url("icons/close.svg");
+    out property <image> trash: @image-url("icons/trash.svg");
+    out property <image> clipboard: @image-url("icons/clipboard.svg");
+    out property <image> picture: @image-url("icons/image.svg");
+    out property <image> grid: @image-url("icons/grid.svg");
+    out property <image> settings: @image-url("icons/settings.svg");
+    out property <image> camera: @image-url("icons/camera.svg");
+    out property <image> sparkles: @image-url("icons/sparkles.svg");
+    out property <image> chevron-left: @image-url("icons/chevron-left.svg");
+    out property <image> chevron-right: @image-url("icons/chevron-right.svg");
+    out property <image> chevron-down: @image-url("icons/chevron-down.svg");
+    out property <image> check: @image-url("icons/check.svg");
+    out property <image> music: @image-url("icons/music.svg");
+    out property <image> cpu: @image-url("icons/cpu.svg");
+    out property <image> memory: @image-url("icons/memory.svg");
+    out property <image> plus: @image-url("icons/plus.svg");
+    out property <image> snowflake: @image-url("icons/snowflake.svg");
+    out property <image> apps: @image-url("icons/apps.svg");
+    out property <image> video: @image-url("icons/video.svg");
+    out property <image> terminal: @image-url("icons/terminal.svg");
+    out property <image> folder: @image-url("icons/folder.svg");
+    out property <image> thermometer: @image-url("icons/thermometer.svg");
+    out property <image> nightlight: @image-url("icons/nightlight.svg");
+    out property <image> download: @image-url("icons/download.svg");
+    out property <image> keyboard: @image-url("icons/keyboard.svg");
+}
+
+export component Icon inherits Image {
+    in property <color> tint: Theme.text;
+    in property <image> image;
+    source: root.image;
+    colorize: tint;
+    image-fit: contain;
+    width: 18px;
+    height: 18px;
+}
+
+export component Label inherits Text {
+    color: Theme.text;
+    font-family: Theme.font;
+    font-size: 13px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// A frosted panel.
+export component Glass inherits Rectangle {
+    background: Theme.panel;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.line;
+}
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <color> tint: Theme.text;
+    in property <length> size: 18px;
+    in property <bool> active: false;
+    in property <string> tip;
+    callback clicked();
+    callback right-clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: self.height / 2;
+    background: active ? Theme.accent.with-alpha(0.22) : ta.has-hover ? #ffffff14 : transparent;
+    animate background { duration: Theme.fast; }
+    Icon {
+        image: root.icon;
+        tint: root.active ? Theme.accent : root.tint;
+        width: ta.pressed ? root.size * 0.86 : root.size;
+        height: self.width;
+        animate width { duration: Theme.fast; easing: ease-out; }
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.right-clicked(); }
+        }
+        clicked => { root.clicked(); }
+    }
+}
+
+// 0..1 slider with a glowing fill.
+export component Slider inherits Rectangle {
+    in-out property <float> value: 0.5;
+    in property <image> icon;
+    in property <color> fill: Theme.accent;
+    callback changed(float);
+    callback icon-clicked();
+    height: 40px;
+    border-radius: 20px;
+    background: Theme.surface.with-alpha(0.8);
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: max(parent.height, parent.width * root.value);
+        height: parent.height;
+        border-radius: parent.border-radius;
+        background: @linear-gradient(90deg, root.fill.with-alpha(0.75) 0%, root.fill 100%);
+        animate width { duration: drag.pressed ? 0ms : Theme.fast; }
+    }
+    drag := TouchArea {
+        function set(x: length) {
+            root.value = max(0, min(1, x / root.width));
+            root.changed(root.value);
+        }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { self.set(self.mouse-x); } }
+        moved => { if self.pressed { self.set(self.mouse-x); } }
+        scroll-event(e) => {
+            root.value = max(0, min(1, root.value + (e.delta-y > 0 ? 0.05 : -0.05)));
+            root.changed(root.value);
+            accept
+        }
+    }
+    Rectangle {
+        x: 6px;
+        width: 28px;
+        height: 28px;
+        Icon { image: root.icon; tint: root.value > 0.12 ? Theme.on-accent : Theme.text; }
+        TouchArea { clicked => { root.icon-clicked(); } }
+    }
+}
+
+// A quick-settings tile: icon, title, state; the arrow opens details.
+export component Tile inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> on;
+    in property <bool> has-more: false;
+    callback toggled();
+    callback more();
+    height: 60px;
+    border-radius: 18px;
+    background: on ? Theme.accent : ta.has-hover ? Theme.surface2 : Theme.surface.with-alpha(0.85);
+    animate background { duration: Theme.med; easing: ease-in-out; }
+    ta := TouchArea { clicked => { root.toggled(); } }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 8px;
+        spacing: 10px;
+        Icon { image: root.icon; tint: root.on ? Theme.on-accent : Theme.text; width: 20px; y: (parent.height - self.height) / 2; }
+        VerticalLayout {
+            alignment: center;
+            Label { text: root.title; font-weight: 600; color: root.on ? Theme.on-accent : Theme.text; }
+            Label { text: root.subtitle; font-size: 11px; color: root.on ? Theme.on-accent.with-alpha(0.75) : Theme.subtext; }
+        }
+        if root.has-more: Rectangle {
+            width: 28px;
+            Icon { image: Icons.chevron-right; width: 16px; tint: root.on ? Theme.on-accent : Theme.subtext; }
+            TouchArea { clicked => { root.more(); } }
+        }
+    }
+}
+
+// Pill shown while text is being typed into a search field.
+export component SearchField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder: "Search";
+    callback edited(string);
+    callback accepted();
+    public function focus-input() { input.focus(); }
+    height: 48px;
+    border-radius: 24px;
+    background: Theme.surface.with-alpha(0.9);
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent.with-alpha(0.7) : Theme.line;
+    animate border-color { duration: Theme.med; }
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 12px;
+        Icon { image: Icons.search; tint: Theme.subtext; width: 18px; y: (parent.height - self.height) / 2; }
+        Rectangle {
+            input := TextInput {
+                width: 100%;
+                color: Theme.text;
+                font-family: Theme.font;
+                font-size: 17px;
+                vertical-alignment: center;
+                single-line: true;
+                selection-background-color: Theme.accent.with-alpha(0.4);
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(); }
+            }
+            Label {
+                visible: input.text == "";
+                text: root.placeholder;
+                color: Theme.subtext;
+                font-size: 17px;
+                width: 100%;
+            }
+        }
+    }
+}

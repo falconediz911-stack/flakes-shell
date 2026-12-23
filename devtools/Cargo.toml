@@ -1,0 +1,15 @@
+[package]
+name = "flakes-devtools"
+version = "0.1.0"
+description = "Test helpers for Flakes (not packaged): virtual pointer for nested test instances"
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "flakes-poke"
+path = "src/poke.rs"
+
+[dependencies]
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }

@@ -1,0 +1,397 @@
+import { Theme, Icons, Icon, Label, Glass, IconButton, Slider, Tile, SearchField } from "theme.slint";
+
+export struct NotifAction { key: string, label: string }
+export struct Notif {
+    id: int,
+    app: string,
+    summary: string,
+    body: string,
+    icon: image,
+    has-icon: bool,
+    image: image,
+    has-image: bool,
+    actions: [NotifAction],
+    urgent: bool,
+    when: string,
+    // 1 -> 0 while the popup is up
+    life: float,
+}
+export struct Net { ssid: string, strength: int, secure: bool, active: bool, known: bool }
+export struct BtDevice { mac: string, name: string, connected: bool, paired: bool }
+
+export global NotifData {
+    in property <[Notif]> popups;
+    in property <[Notif]> history;
+    callback dismiss(int);
+    callback action(int, string);
+    callback clear();
+}
+
+export global ControlData {
+    in property <string> user;
+    in property <string> uptime;
+    in property <bool> wifi-on;
+    in property <string> wifi-name;
+    in property <bool> bt-on;
+    in property <string> bt-name;
+    in property <bool> dnd;
+    in property <bool> game-mode;
+    in property <bool> night-light;
+    in property <string> profile;
+    in property <bool> rice;
+    in-out property <float> volume;
+    in property <bool> muted;
+    in-out property <float> mic;
+    in property <bool> mic-muted;
+    in-out property <float> brightness;
+    in property <bool> has-brightness;
+    in property <bool> has-media;
+    in property <bool> playing;
+    in property <string> media-title;
+    in property <string> media-artist;
+    in property <image> media-art;
+    in property <bool> has-art;
+    in property <[Net]> networks;
+    in property <bool> scanning;
+    in property <[BtDevice]> bt-devices;
+    callback toggle(string);
+    callback volume-set(float);
+    callback mic-set(float);
+    callback brightness-set(float);
+    callback mute();
+    callback mic-mute();
+    callback media(string);
+    callback scan-wifi();
+    callback connect-wifi(string, string);
+    callback scan-bt();
+    callback bt-connect(string);
+    callback cycle-profile();
+    callback open(string);
+}
+
+component NotifCard inherits Rectangle {
+    in property <Notif> n;
+    in property <bool> popup: true;
+    property <bool> appeared: false;
+    init => { self.appeared = true; }
+    height: col.preferred-height + 24px;
+    border-radius: Theme.radius;
+    background: root.popup ? Theme.panel : Theme.surface.with-alpha(0.55);
+    border-width: 1px;
+    border-color: root.n.urgent ? Theme.danger.with-alpha(0.7) : Theme.line;
+    clip: true;
+    opacity: root.appeared ? 1 : 0;
+    animate opacity { duration: Theme.med; }
+    TouchArea { clicked => { NotifData.action(root.n.id, "default"); } }
+    if root.popup: Rectangle {
+        x: 0;
+        y: parent.height - 3px;
+        height: 3px;
+        width: parent.width * root.n.life;
+        background: Theme.accent.with-alpha(0.7);
+        animate width { duration: 250ms; }
+    }
+    col := VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 10px;
+            if root.n.has-icon: Image { source: root.n.icon; width: 18px; height: 18px; image-fit: contain; }
+            Label { text: root.n.app; font-size: 11px; color: Theme.subtext; }
+            Label { text: root.n.when; font-size: 11px; color: Theme.subtext; horizontal-alignment: right; }
+            IconButton { width: 22px; height: 22px; icon: Icons.close; size: 12px; tint: Theme.subtext; clicked => { NotifData.dismiss(root.n.id); } }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            if root.n.has-image: Image { source: root.n.image; width: 52px; height: 52px; image-fit: cover; }
+            VerticalLayout {
+                spacing: 3px;
+                Label { text: root.n.summary; font-weight: 700; font-size: 14px; wrap: word-wrap; }
+                if root.n.body != "": Label { text: root.n.body; color: Theme.text.with-alpha(0.85); wrap: word-wrap; max-height: 64px; vertical-alignment: top; }
+            }
+        }
+        if root.n.actions.length > 0: HorizontalLayout {
+            spacing: 8px;
+            for a in root.n.actions: Rectangle {
+                height: 30px;
+                border-radius: 15px;
+                background: at.has-hover ? Theme.accent.with-alpha(0.35) : Theme.surface2;
+                at := TouchArea { clicked => { NotifData.action(root.n.id, a.key); } }
+                Label { text: a.label; horizontal-alignment: center; font-size: 12px; }
+            }
+        }
+    }
+}
+
+// The popups, top right.
+export component Popups inherits Window {
+    background: transparent;
+    default-font-family: Theme.font;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 10px;
+        alignment: start;
+        for n in NotifData.popups: NotifCard { n: n; }
+    }
+}
+
+component Section inherits Label {
+    font-size: 12px;
+    font-weight: 700;
+    color: Theme.subtext;
+}
+
+export component ControlCenter inherits Window {
+    in-out property <bool> open: false;
+    in-out property <string> page: "main";
+    in property <length> panel-height: 600px;
+    property <length> content-h: 560px;
+    callback close();
+    property <string> wifi-pick;
+    property <bool> wifi-pick-secure;
+    background: transparent;
+    default-font-family: Theme.font;
+
+    TouchArea { clicked => { root.close(); } }
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { if root.page != "main" { root.page = "main"; } else { root.close(); } return accept; }
+            reject
+        }
+    panel := Glass {
+        width: 440px;
+        height: min(root.height - 20px, min(root.panel-height, root.page == "main" ? root.content-h : 620px));
+        animate height { duration: Theme.med; easing: ease-out; }
+        x: root.open ? root.width - self.width - 10px : root.width + 20px;
+        y: 10px;
+        opacity: root.open ? 1 : 0;
+        animate x { duration: Theme.long; easing: cubic-bezier(0.16, 1.1, 0.3, 1); }
+        animate opacity { duration: Theme.med; }
+        border-radius: Theme.radius + 8px;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #00000055;
+        TouchArea {}
+
+        // main page
+        if root.page == "main": Flickable {
+            viewport-height: main-col.preferred-height;
+            init => { root.content-h = self.viewport-height; }
+            changed viewport-height => { root.content-h = self.viewport-height; }
+            main-col := VerticalLayout {
+                padding: 16px;
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Label { text: "Hi, " + ControlData.user; font-size: 18px; font-weight: 700; }
+                        Label { text: ControlData.uptime; color: Theme.subtext; font-size: 12px; }
+                    }
+                    IconButton { icon: Icons.camera; clicked => { ControlData.open("screenshot"); } }
+                    IconButton { icon: Icons.picture; clicked => { ControlData.open("wallpapers"); } }
+                    IconButton { icon: Icons.settings; clicked => { ControlData.open("settings"); } }
+                    IconButton { icon: Icons.power; tint: Theme.danger; clicked => { ControlData.open("power"); } }
+                }
+                GridLayout {
+                    spacing: 10px;
+                    Row {
+                        Tile {
+                            icon: ControlData.wifi-on ? Icons.wifi : Icons.wifi-off;
+                            title: "Wi-Fi";
+                            subtitle: ControlData.wifi-on ? (ControlData.wifi-name == "" ? "On" : ControlData.wifi-name) : "Off";
+                            on: ControlData.wifi-on;
+                            has-more: true;
+                            toggled => { ControlData.toggle("wifi"); }
+                            more => { root.page = "wifi"; ControlData.scan-wifi(); }
+                        }
+                        Tile {
+                            icon: Icons.bluetooth;
+                            title: "Bluetooth";
+                            subtitle: ControlData.bt-on ? (ControlData.bt-name == "" ? "On" : ControlData.bt-name) : "Off";
+                            on: ControlData.bt-on;
+                            has-more: true;
+                            toggled => { ControlData.toggle("bluetooth"); }
+                            more => { root.page = "bt"; ControlData.scan-bt(); }
+                        }
+                    }
+                    Row {
+                        Tile { icon: ControlData.dnd ? Icons.bell-off : Icons.bell; title: "Do not disturb"; subtitle: ControlData.dnd ? "On" : "Off"; on: ControlData.dnd; toggled => { ControlData.toggle("dnd"); } }
+                        Tile { icon: Icons.gamepad; title: "Game Mode"; subtitle: ControlData.game-mode ? "On" : "Off"; on: ControlData.game-mode; toggled => { ControlData.toggle("gamemode"); } }
+                    }
+                    Row {
+                        Tile { icon: Icons.nightlight; title: "Night light"; subtitle: ControlData.night-light ? "Warm screen" : "Off"; on: ControlData.night-light; toggled => { ControlData.toggle("nightlight"); } }
+                        Tile {
+                            icon: ControlData.profile == "performance" ? Icons.bolt : ControlData.profile == "power-saver" ? Icons.leaf : Icons.balance;
+                            title: "Power";
+                            subtitle: ControlData.profile == "performance" ? "Performance" : ControlData.profile == "power-saver" ? "Power saver" : "Balanced";
+                            on: ControlData.profile == "performance";
+                            toggled => { ControlData.cycle-profile(); }
+                        }
+                    }
+                    Row {
+                        Tile { icon: Icons.sparkles; title: "Rice mode"; subtitle: ControlData.rice ? "Showing off" : "Off"; on: ControlData.rice; toggled => { ControlData.toggle("rice"); } }
+                        Tile { icon: Icons.grid; title: "Overview"; subtitle: "All workspaces"; on: false; toggled => { ControlData.open("overview"); } }
+                    }
+                }
+                Section { text: "Sound and screen"; }
+                Slider {
+                    icon: ControlData.muted ? Icons.volume-mute : Icons.volume;
+                    value: ControlData.volume;
+                    changed(v) => { ControlData.volume-set(v); }
+                    icon-clicked => { ControlData.mute(); }
+                }
+                Slider {
+                    icon: Icons.mic;
+                    value: ControlData.mic;
+                    fill: Theme.accent2;
+                    changed(v) => { ControlData.mic-set(v); }
+                    icon-clicked => { ControlData.mic-mute(); }
+                }
+                if ControlData.has-brightness: Slider {
+                    icon: Icons.sun;
+                    value: ControlData.brightness;
+                    fill: Theme.warn;
+                    changed(v) => { ControlData.brightness-set(v); }
+                }
+                if ControlData.has-media: Rectangle {
+                    height: 96px;
+                    border-radius: Theme.radius;
+                    background: Theme.surface.with-alpha(0.7);
+                    clip: true;
+                    if ControlData.has-art: Image { source: ControlData.media-art; width: 100%; height: 100%; image-fit: cover; opacity: 0.35; }
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 12px;
+                        if ControlData.has-art: Image { source: ControlData.media-art; width: 72px; height: 72px; image-fit: cover; }
+                        if !ControlData.has-art: Rectangle {
+                            width: 72px; border-radius: 14px; background: Theme.surface2;
+                            Icon { image: Icons.music; width: 28px; height: 28px; tint: Theme.accent; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Label { text: ControlData.media-title; font-weight: 700; font-size: 14px; }
+                            Label { text: ControlData.media-artist; color: Theme.subtext; font-size: 12px; }
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 6px;
+                                IconButton { icon: Icons.prev; size: 14px; clicked => { ControlData.media("previous"); } }
+                                IconButton { icon: ControlData.playing ? Icons.pause : Icons.play; active: true; clicked => { ControlData.media("play-pause"); } }
+                                IconButton { icon: Icons.next; size: 14px; clicked => { ControlData.media("next"); } }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    Section { text: "Notifications"; }
+                    if NotifData.history.length > 0: Rectangle {
+                        width: 80px;
+                        height: 24px;
+                        border-radius: 12px;
+                        background: ca.has-hover ? #ffffff14 : transparent;
+                        ca := TouchArea { clicked => { NotifData.clear(); } }
+                        Label { text: "Clear all"; font-size: 12px; color: Theme.accent; horizontal-alignment: center; }
+                    }
+                }
+                if NotifData.history.length == 0: Label { text: "You're all caught up."; color: Theme.subtext; height: 40px; horizontal-alignment: center; }
+                for n in NotifData.history: NotifCard { n: n; popup: false; }
+            }
+        }
+
+        // Wi-Fi networks
+        if root.page == "wifi": VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                IconButton { icon: Icons.chevron-left; clicked => { root.page = "main"; } }
+                Label { text: "Wi-Fi"; font-size: 17px; font-weight: 700; }
+                Label { text: ControlData.scanning ? "Searching..." : ""; color: Theme.subtext; font-size: 12px; horizontal-alignment: right; }
+                IconButton { icon: Icons.restart; clicked => { ControlData.scan-wifi(); } }
+            }
+            if root.wifi-pick != "": VerticalLayout {
+                spacing: 8px;
+                Label { text: "Password for " + root.wifi-pick; color: Theme.subtext; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    pw := Rectangle {
+                        height: 40px;
+                        border-radius: 20px;
+                        background: Theme.surface;
+                        pwi := TextInput {
+                            x: 14px;
+                            width: parent.width - 28px;
+                            input-type: password;
+                            init => { self.focus(); }
+                            color: Theme.text;
+                            font-size: 14px;
+                            vertical-alignment: center;
+                            accepted => { ControlData.connect-wifi(root.wifi-pick, self.text); root.wifi-pick = ""; }
+                        }
+                    }
+                    IconButton { icon: Icons.check; width: 40px; height: 40px; active: true; clicked => { ControlData.connect-wifi(root.wifi-pick, pwi.text); root.wifi-pick = ""; } }
+                }
+            }
+            Flickable {
+                viewport-height: ControlData.networks.length * 52px;
+                for n[i] in ControlData.networks: Rectangle {
+                    y: i * 52px;
+                    height: 48px;
+                    border-radius: 14px;
+                    background: n.active ? Theme.accent.with-alpha(0.2) : na.has-hover ? #ffffff0e : transparent;
+                    na := TouchArea {
+                        clicked => {
+                            if n.active { return; }
+                            if n.secure && !n.known { root.wifi-pick = n.ssid; }
+                            else { ControlData.connect-wifi(n.ssid, ""); }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        Icon { image: Icons.wifi; y: (parent.height - self.height) / 2; opacity: 0.35 + n.strength / 150; }
+                        Label { text: n.ssid; font-weight: n.active ? 700 : 400; }
+                        if n.secure: Icon { image: Icons.lock; width: 13px; tint: Theme.subtext; y: (parent.height - self.height) / 2; }
+                        if n.active: Icon { image: Icons.check; width: 16px; tint: Theme.accent; y: (parent.height - self.height) / 2; }
+                    }
+                }
+            }
+        }
+
+        // Bluetooth devices
+        if root.page == "bt": VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                IconButton { icon: Icons.chevron-left; clicked => { root.page = "main"; } }
+                Label { text: "Bluetooth"; font-size: 17px; font-weight: 700; }
+                Label { text: ControlData.scanning ? "Searching..." : ""; color: Theme.subtext; font-size: 12px; horizontal-alignment: right; }
+                IconButton { icon: Icons.restart; clicked => { ControlData.scan-bt(); } }
+            }
+            if ControlData.bt-devices.length == 0: Label { text: ControlData.bt-on ? "No devices yet. Put yours in pairing mode." : "Bluetooth is off."; color: Theme.subtext; height: 40px; }
+            Flickable {
+                viewport-height: ControlData.bt-devices.length * 52px;
+                for d[i] in ControlData.bt-devices: Rectangle {
+                    y: i * 52px;
+                    height: 48px;
+                    border-radius: 14px;
+                    background: d.connected ? Theme.accent.with-alpha(0.2) : da.has-hover ? #ffffff0e : transparent;
+                    da := TouchArea { clicked => { ControlData.bt-connect(d.mac); } }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        Icon { image: Icons.bluetooth; y: (parent.height - self.height) / 2; }
+                        VerticalLayout {
+                            alignment: center;
+                            Label { text: d.name; font-weight: d.connected ? 700 : 400; }
+                            Label { text: d.connected ? "Connected" : d.paired ? "Paired, tap to connect" : "Tap to pair"; font-size: 11px; color: Theme.subtext; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    }
+}

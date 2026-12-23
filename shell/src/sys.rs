@@ -1,0 +1,350 @@
+//! System state for the bar, control center and widgets, read from the
+//! usual tools (wpctl, nmcli, bluetoothctl, powerprofilesctl, playerctl,
+//! brightnessctl) and /proc, /sys.
+
+use std::process::{Command, Stdio};
+
+pub fn out(cmd: &str, args: &[&str]) -> Option<String> {
+    let o = Command::new(cmd).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+pub fn run(cmd: &str, args: &[&str]) -> bool {
+    Command::new(cmd).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+/// Starts a program detached from Flakes.
+pub fn spawn(cmd: &str, args: &[&str]) {
+    let _ = Command::new(cmd).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+}
+
+pub fn have(cmd: &str) -> bool {
+    std::env::var("PATH").unwrap_or_default().split(':').any(|d| std::path::Path::new(d).join(cmd).is_file())
+}
+
+// ------------------------------------------------------------ sound
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Audio { pub volume: f32, pub muted: bool, pub mic: f32, pub mic_muted: bool }
+
+fn wp_get(dev: &str) -> (f32, bool) {
+    // "Volume: 0.45 [MUTED]"
+    let s = out("wpctl", &["get-volume", dev]).unwrap_or_default();
+    let v = s.split_whitespace().nth(1).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
+    (v, s.contains("MUTED"))
+}
+
+pub fn audio() -> Audio {
+    let (volume, muted) = wp_get("@DEFAULT_AUDIO_SINK@");
+    let (mic, mic_muted) = wp_get("@DEFAULT_AUDIO_SOURCE@");
+    Audio { volume, muted, mic, mic_muted }
+}
+
+pub fn set_volume(v: f32) { run("wpctl", &["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", &format!("{:.2}", v.clamp(0.0, 1.0))]); }
+pub fn step_volume(up: bool) {
+    run("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "0"]);
+    run("wpctl", &["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", if up { "5%+" } else { "5%-" }]);
+}
+pub fn toggle_mute() { run("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]); }
+pub fn set_mic(v: f32) { run("wpctl", &["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SOURCE@", &format!("{:.2}", v.clamp(0.0, 1.0))]); }
+pub fn toggle_mic() { run("wpctl", &["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]); }
+
+// ------------------------------------------------------------ brightness
+
+/// (0..1, true) for a laptop backlight.
+pub fn brightness() -> Option<f32> {
+    // "intel_backlight,backlight,120,47%,255"
+    let s = out("brightnessctl", &["-m", "-c", "backlight"])?;
+    let f: Vec<&str> = s.trim().split(',').collect();
+    let cur: f32 = f.get(2)?.parse().ok()?;
+    let max: f32 = f.get(4)?.parse().ok()?;
+    (max > 0.0).then_some(cur / max)
+}
+pub fn set_brightness(v: f32) { run("brightnessctl", &["-c", "backlight", "set", &format!("{}%", (v.clamp(0.01, 1.0) * 100.0).round())]); }
+pub fn step_brightness(up: bool) { run("brightnessctl", &["-c", "backlight", "set", if up { "5%+" } else { "5%-" }]); }
+
+// ------------------------------------------------------------ network
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NetState { pub kind: String, pub name: String, pub strength: i32, pub wifi_on: bool }
+
+pub fn network() -> NetState {
+    let mut n = NetState { wifi_on: out("nmcli", &["radio", "wifi"]).is_some_and(|s| s.trim() == "enabled"), ..Default::default() };
+    // TYPE:STATE:CONNECTION
+    for l in out("nmcli", &["-t", "-f", "TYPE,STATE,CONNECTION", "device"]).unwrap_or_default().lines() {
+        let f: Vec<&str> = l.split(':').collect();
+        if f.len() < 3 || f[1] != "connected" { continue; }
+        if f[0] == "ethernet" && n.kind.is_empty() { n.kind = "ethernet".into(); n.name = f[2].into(); }
+        if f[0] == "wifi" && n.kind != "ethernet" { n.kind = "wifi".into(); n.name = f[2].into(); }
+    }
+    if n.kind == "wifi" {
+        for l in out("nmcli", &["-t", "-f", "ACTIVE,SIGNAL", "device", "wifi", "list", "--rescan", "no"]).unwrap_or_default().lines() {
+            if let Some(s) = l.strip_prefix("yes:") { n.strength = s.parse().unwrap_or(0); }
+        }
+    }
+    n
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Wifi { pub ssid: String, pub strength: i32, pub secure: bool, pub active: bool, pub known: bool }
+
+pub fn wifi_list(rescan: bool) -> Vec<Wifi> {
+    let known: Vec<String> = out("nmcli", &["-t", "-f", "NAME,TYPE", "connection", "show"]).unwrap_or_default()
+        .lines().filter(|l| l.ends_with(":802-11-wireless")).map(|l| l.trim_end_matches(":802-11-wireless").replace("\\:", ":")).collect();
+    let mut v: Vec<Wifi> = vec![];
+    let list = out("nmcli", &["-t", "-f", "IN-USE,SIGNAL,SECURITY,SSID", "device", "wifi", "list", "--rescan", if rescan { "yes" } else { "no" }]).unwrap_or_default();
+    for l in list.lines() {
+        // IN-USE:SIGNAL:SECURITY:SSID (SSID may contain escaped colons)
+        let mut parts = l.splitn(4, ':');
+        let (Some(inuse), Some(sig), Some(sec), Some(ssid)) = (parts.next(), parts.next(), parts.next(), parts.next()) else { continue };
+        let ssid = ssid.replace("\\:", ":");
+        if ssid.is_empty() || v.iter().any(|w| w.ssid == ssid) { continue; }
+        v.push(Wifi { known: known.contains(&ssid), ssid, strength: sig.parse().unwrap_or(0), secure: !sec.is_empty() && sec != "--", active: inuse == "*" });
+    }
+    v.sort_by(|a, b| b.active.cmp(&a.active).then(b.strength.cmp(&a.strength)));
+    v
+}
+
+pub fn wifi_connect(ssid: &str, password: &str) -> bool {
+    if password.is_empty() {
+        run("nmcli", &["connection", "up", "id", ssid]) || run("nmcli", &["device", "wifi", "connect", ssid])
+    } else {
+        run("nmcli", &["device", "wifi", "connect", ssid, "password", password])
+    }
+}
+
+pub fn set_wifi(on: bool) { run("nmcli", &["radio", "wifi", if on { "on" } else { "off" }]); }
+
+// ------------------------------------------------------------ bluetooth
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Bt { pub on: bool, pub connected: String }
+
+#[derive(Clone, Debug, Default)]
+pub struct BtDev { pub mac: String, pub name: String, pub connected: bool, pub paired: bool }
+
+pub fn bluetooth() -> Bt {
+    if !have("bluetoothctl") { return Bt::default(); }
+    let on = out("bluetoothctl", &["show"]).is_some_and(|s| s.contains("Powered: yes"));
+    let connected = if on {
+        out("bluetoothctl", &["devices", "Connected"]).unwrap_or_default().lines().next()
+            .and_then(|l| l.splitn(3, ' ').nth(2)).unwrap_or_default().to_string()
+    } else { String::new() };
+    Bt { on, connected }
+}
+
+pub fn bt_devices() -> Vec<BtDev> {
+    let list = |which: &str| -> Vec<(String, String)> {
+        out("bluetoothctl", &["devices", which]).unwrap_or_default().lines()
+            .filter_map(|l| { let mut p = l.splitn(3, ' '); p.next()?; Some((p.next()?.to_string(), p.next().unwrap_or("").to_string())) })
+            .collect()
+    };
+    let connected: Vec<String> = list("Connected").into_iter().map(|d| d.0).collect();
+    let paired: Vec<String> = list("Paired").into_iter().map(|d| d.0).collect();
+    let mut v: Vec<BtDev> = out("bluetoothctl", &["devices"]).unwrap_or_default().lines()
+        .filter_map(|l| { let mut p = l.splitn(3, ' '); p.next()?; Some((p.next()?.to_string(), p.next().unwrap_or("").to_string())) })
+        .filter(|(mac, name)| !name.is_empty() && name.replace('-', ":") != *mac)
+        .map(|(mac, name)| BtDev { connected: connected.contains(&mac), paired: paired.contains(&mac), mac, name })
+        .collect();
+    v.sort_by(|a, b| b.connected.cmp(&a.connected).then(b.paired.cmp(&a.paired)).then(a.name.cmp(&b.name)));
+    v
+}
+
+pub fn set_bluetooth(on: bool) {
+    if on { run("rfkill", &["unblock", "bluetooth"]); }
+    run("bluetoothctl", &["power", if on { "on" } else { "off" }]);
+}
+
+pub fn bt_scan() { run("bluetoothctl", &["--timeout", "8", "scan", "on"]); }
+
+pub fn bt_toggle_device(d: &BtDev) {
+    if d.connected { run("bluetoothctl", &["disconnect", &d.mac]); return; }
+    if !d.paired { run("bluetoothctl", &["--timeout", "20", "pair", &d.mac]); run("bluetoothctl", &["trust", &d.mac]); }
+    run("bluetoothctl", &["--timeout", "15", "connect", &d.mac]);
+}
+
+// ------------------------------------------------------------ power
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Battery { pub percent: i32, pub charging: bool }
+
+pub fn battery() -> Option<Battery> {
+    let rd = std::fs::read_dir("/sys/class/power_supply").ok()?;
+    for e in rd.flatten() {
+        let p = e.path();
+        if std::fs::read_to_string(p.join("type")).ok()?.trim() != "Battery" { continue; }
+        if std::fs::read_to_string(p.join("scope")).is_ok_and(|s| s.trim() == "Device") { continue; }
+        let percent = std::fs::read_to_string(p.join("capacity")).ok()?.trim().parse().ok()?;
+        let st = std::fs::read_to_string(p.join("status")).unwrap_or_default();
+        return Some(Battery { percent, charging: st.trim() == "Charging" || st.trim() == "Full" });
+    }
+    None
+}
+
+pub fn profile() -> String { out("powerprofilesctl", &["get"]).map(|s| s.trim().to_string()).unwrap_or_else(|| "balanced".into()) }
+
+pub fn set_profile(p: &str) { run("powerprofilesctl", &["set", p]); }
+
+pub fn next_profile(cur: &str) -> &'static str {
+    let have_perf = out("powerprofilesctl", &["list"]).is_some_and(|s| s.contains("performance"));
+    match cur {
+        "power-saver" => "balanced",
+        "balanced" if have_perf => "performance",
+        "balanced" => "power-saver",
+        _ => "power-saver",
+    }
+}
+
+// ------------------------------------------------------------ media
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Media { pub has: bool, pub playing: bool, pub title: String, pub artist: String, pub art: String }
+
+pub fn parse_media(line: &str) -> Media {
+    // status \t title \t artist \t artUrl
+    let f: Vec<&str> = line.split('\t').collect();
+    if f.len() < 2 || f[0].is_empty() { return Media::default(); }
+    Media {
+        has: true,
+        playing: f[0] == "Playing",
+        title: f.get(1).unwrap_or(&"").to_string(),
+        artist: f.get(2).unwrap_or(&"").to_string(),
+        art: f.get(3).unwrap_or(&"").to_string(),
+    }
+}
+
+pub const MEDIA_FORMAT: &str = "{{status}}\t{{title}}\t{{artist}}\t{{mpris:artUrl}}";
+
+pub fn media_now() -> Media {
+    out("playerctl", &["metadata", "--format", MEDIA_FORMAT]).map(|s| parse_media(s.trim_end())).unwrap_or_default()
+}
+
+pub fn media(cmd: &str) { run("playerctl", &[cmd]); }
+
+/// A local file for the cover art (downloads http covers once).
+pub fn art_file(url: &str) -> Option<std::path::PathBuf> {
+    if let Some(p) = url.strip_prefix("file://") {
+        let p = std::path::PathBuf::from(percent_decode(p));
+        return p.exists().then_some(p);
+    }
+    if url.starts_with("http") {
+        let name = format!("{:x}.img", fnv(url));
+        let dest = crate::config::cache_dir().join("art").join(name);
+        if dest.exists() { return Some(dest); }
+        let _ = std::fs::create_dir_all(dest.parent()?);
+        if run("curl", &["-fsSL", "--max-time", "6", "-o", &dest.to_string_lossy(), url]) { return Some(dest); }
+    }
+    None
+}
+
+pub fn fnv(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in s.bytes() { h ^= b as u64; h = h.wrapping_mul(0x100000001b3); }
+    h
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) { out.push(v); i += 3; continue; }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+// ------------------------------------------------------------ system info
+
+#[derive(Clone, Debug, Default)]
+pub struct Info { pub os: String, pub kernel: String, pub cpu: String, pub gpu: String, pub user: String }
+
+pub fn info() -> Info {
+    let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default().lines()
+        .find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_string()).unwrap_or_else(|| "Linux".into());
+    let kernel = out("uname", &["-r"]).unwrap_or_default().trim().to_string();
+    let cpu = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default().lines()
+        .find_map(|l| l.strip_prefix("model name")).and_then(|l| l.split_once(':')).map(|(_, v)| v.trim().replace("(R)", "").replace("(TM)", "").replace(" with Radeon Graphics", "").replace("-Core Processor", "-Core"))
+        .unwrap_or_default();
+    let gpu = out("nvidia-smi", &["--query-gpu=name", "--format=csv,noheader"]).map(|s| s.lines().next().unwrap_or("").trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| out("lspci", &[]).and_then(|s| s.lines().find(|l| l.contains("VGA") || l.contains("3D")).map(|l| l.splitn(2, ": ").nth(1).unwrap_or(l).to_string())))
+        .unwrap_or_default();
+    let user = std::env::var("USER").unwrap_or_default();
+    let full = out("getent", &["passwd", &user]).and_then(|s| s.split(':').nth(4).map(|g| g.split(',').next().unwrap_or("").to_string())).filter(|s| !s.is_empty());
+    Info { os, kernel, cpu, gpu, user: full.unwrap_or(user) }
+}
+
+pub fn uptime() -> String {
+    let secs = std::fs::read_to_string("/proc/uptime").ok().and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok()).unwrap_or(0.0) as u64;
+    let (d, h, m) = (secs / 86400, secs / 3600 % 24, secs / 60 % 60);
+    if d > 0 { format!("{d}d {h}h {m}m") } else if h > 0 { format!("{h}h {m}m") } else { format!("{m} min") }
+}
+
+pub fn packages() -> String {
+    let pac = std::fs::read_dir("/var/lib/pacman/local").map(|r| r.count().saturating_sub(1)).unwrap_or(0);
+    let flat = out("flatpak", &["list", "--app", "--columns=application"]).map(|s| s.lines().count()).unwrap_or(0);
+    if flat > 0 { format!("{pac} (pacman), {flat} (flatpak)") } else { format!("{pac} (pacman)") }
+}
+
+pub struct Stats { prev: (u64, u64) }
+
+impl Stats {
+    pub fn new() -> Self { Stats { prev: (0, 0) } }
+    /// (cpu 0..1, ram 0..1, ram text, gpu 0..1, cpu °C)
+    pub fn sample(&mut self) -> (f32, f32, String, f32, i32) {
+        let stat = std::fs::read_to_string("/proc/stat").unwrap_or_default();
+        let nums: Vec<u64> = stat.lines().next().unwrap_or("").split_whitespace().skip(1).filter_map(|x| x.parse().ok()).collect();
+        let idle = nums.get(3).copied().unwrap_or(0) + nums.get(4).copied().unwrap_or(0);
+        let total: u64 = nums.iter().sum();
+        let (pi, pt) = self.prev;
+        self.prev = (idle, total);
+        let cpu = if pt > 0 && total > pt { 1.0 - (idle - pi) as f32 / (total - pt) as f32 } else { 0.0 };
+        let mem = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+        let kb = |k: &str| mem.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)?.parse::<f64>().ok()).unwrap_or(0.0);
+        let (tot, avail) = (kb("MemTotal:"), kb("MemAvailable:"));
+        let ram = if tot > 0.0 { ((tot - avail) / tot) as f32 } else { 0.0 };
+        let ram_text = format!("{:.1} / {:.0} GiB", (tot - avail) / 1048576.0, tot / 1048576.0);
+        let gpu = out("nvidia-smi", &["--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"])
+            .and_then(|s| s.trim().lines().next()?.trim().parse::<f32>().ok()).map(|v| v / 100.0)
+            .or_else(|| {
+                std::fs::read_dir("/sys/class/drm").ok()?.flatten()
+                    .find_map(|e| std::fs::read_to_string(e.path().join("device/gpu_busy_percent")).ok()?.trim().parse::<f32>().ok())
+                    .map(|v| v / 100.0)
+            })
+            .unwrap_or(0.0);
+        (cpu.clamp(0.0, 1.0), ram, ram_text, gpu, cpu_temp())
+    }
+}
+
+fn cpu_temp() -> i32 {
+    let Ok(rd) = std::fs::read_dir("/sys/class/hwmon") else { return 0 };
+    for e in rd.flatten() {
+        let name = std::fs::read_to_string(e.path().join("name")).unwrap_or_default();
+        if ["k10temp", "coretemp", "zenpower"].contains(&name.trim()) {
+            if let Some(t) = std::fs::read_to_string(e.path().join("temp1_input")).ok().and_then(|s| s.trim().parse::<i32>().ok()) { return t / 1000; }
+        }
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn media_line() {
+        let m = parse_media("Playing\tSong\tBand\tfile:///tmp/a%20b.png");
+        assert!(m.playing && m.has);
+        assert_eq!(m.artist, "Band");
+        assert_eq!(percent_decode("/tmp/a%20b.png"), "/tmp/a b.png");
+        assert!(!parse_media("").has);
+    }
+    #[test]
+    fn profiles_cycle() {
+        assert_eq!(next_profile("performance"), "power-saver");
+        assert_eq!(next_profile("power-saver"), "balanced");
+    }
+}

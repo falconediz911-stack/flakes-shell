@@ -1,0 +1,15 @@
+[package]
+name = "flakes-wayland"
+version = "1.0.0"
+description = "Slint on Wayland layer-shell and session-lock surfaces, for the Flakes shell"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-femtovg", "image-default-formats"] }
+smithay-client-toolkit = { version = "0.20", features = ["calloop", "xkbcommon"] }
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-egl = "0.32"
+khronos-egl = { version = "6", features = ["static"] }

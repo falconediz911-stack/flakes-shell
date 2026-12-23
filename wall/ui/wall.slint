@@ -1,0 +1,15 @@
+// One per monitor, on the background layer. Video and live wallpapers are
+// drawn with OpenGL under this (the window stays transparent for them).
+export component Wall inherits Window {
+    in property <image> pic;
+    in property <bool> has-pic: false;
+    in property <image> old-pic;
+    in property <float> old-opacity: 0;
+    // a short dip to the wallpaper's colour when switching kinds
+    in property <float> veil: 0;
+    in property <color> veil-color: #05080f;
+    background: transparent;
+    if root.has-pic: Image { width: 100%; height: 100%; source: root.pic; image-fit: cover; }
+    if root.old-opacity > 0: Image { width: 100%; height: 100%; source: root.old-pic; image-fit: cover; opacity: root.old-opacity; }
+    if root.veil > 0: Rectangle { background: root.veil-color; opacity: root.veil; }
+}
