@@ -24,6 +24,10 @@ impl Rgb {
         let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         Color::from_rgb_u8(c(self.0), c(self.1), c(self.2))
     }
+    pub fn to_hex(self) -> String {
+        let c = self.color();
+        format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue())
+    }
     pub fn luma(self) -> f32 { 0.2126 * self.0 + 0.7152 * self.1 + 0.0722 * self.2 }
 }
 

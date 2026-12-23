@@ -1,0 +1,297 @@
+// Flakes Settings: controls.
+import { Theme, Icons, Icon, Label } from "../../shell/ui/theme.slint";
+
+export component Switch inherits Rectangle {
+    in property <bool> on;
+    callback toggled(bool);
+    width: 48px;
+    height: 28px;
+    border-radius: 14px;
+    background: on ? Theme.accent : Theme.surface2;
+    animate background { duration: Theme.med; }
+    accessible-role: switch;
+    accessible-checked: on;
+    Rectangle {
+        x: root.on ? parent.width - self.width - 4px : 4px;
+        width: ta.pressed ? 24px : 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: root.on ? Theme.on-accent : Theme.text;
+        animate x, width { duration: Theme.med; easing: cubic-bezier(0.2, 1.4, 0.35, 1); }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggled(!root.on); } }
+}
+
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 34px;
+    width: row.preferred-width;
+    border-radius: 17px;
+    opacity: enabled ? 1 : 0.45;
+    background: primary ? (ta.has-hover ? Theme.accent.brighter(0.12) : Theme.accent) : ta.has-hover ? Theme.surface2.brighter(0.15) : Theme.surface2;
+    animate background { duration: Theme.fast; }
+    accessible-role: button;
+    accessible-label: text;
+    row := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        if root.has-icon: Icon { image: root.icon; width: 15px; height: 15px; y: (parent.height - self.height) / 2; tint: root.primary ? Theme.on-accent : root.danger ? Theme.danger : Theme.text; }
+        if root.text != "": Label { text: root.text; font-weight: 600; font-size: 12px; color: root.primary ? Theme.on-accent : root.danger ? Theme.danger : Theme.text; }
+    }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component Field inherits Rectangle {
+    in property <string> value;
+    in property <string> placeholder;
+    in property <bool> mono;
+    callback edited(string);
+    callback accepted(string);
+    height: 36px;
+    min-width: 120px;
+    border-radius: 10px;
+    background: Theme.base;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.line;
+    animate border-color { duration: Theme.fast; }
+    clip: true;
+    // follows the setting, unless it is being typed into
+    changed value => { if !input.has-focus { input.text = root.value; } }
+    init => { input.text = root.value; }
+    public function clear() { input.text = ""; }
+    ta := TouchArea { mouse-cursor: text; clicked => { input.focus(); } }
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        color: Theme.text;
+        font-family: root.mono ? "JetBrains Mono" : Theme.font;
+        font-size: 13px;
+        vertical-alignment: center;
+        single-line: true;
+        selection-background-color: Theme.accent.with-alpha(0.4);
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+        // a click takes the whole value; leaving shows what was really set
+        changed has-focus => {
+            if self.has-focus { if root.mono { self.select-all(); } }
+            else if root.mono { self.text = root.value; }
+        }
+    }
+    if input.text == "": Label { x: 12px; text: root.placeholder; color: Theme.subtext.with-alpha(0.7); }
+}
+
+// A card with rows in it.
+export component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> desc;
+    border-radius: 18px;
+    background: Theme.surface.with-alpha(0.55);
+    border-width: 1px;
+    border-color: Theme.line;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 14px;
+        alignment: start;
+        if root.title != "": VerticalLayout {
+            spacing: 2px;
+            Label { text: root.title; font-size: 15px; font-weight: 700; }
+            if root.desc != "": Label { text: root.desc; color: Theme.subtext; font-size: 12px; wrap: word-wrap; overflow: clip; }
+        }
+        @children
+    }
+}
+
+// A setting: name and explanation, its control on the right.
+export component Row inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> desc;
+    spacing: 18px;
+    min-height: 40px;
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        horizontal-stretch: 1;
+        Label { text: root.title; font-weight: 600; }
+        if root.desc != "": Label { text: root.desc; color: Theme.subtext; font-size: 12px; wrap: word-wrap; overflow: clip; }
+    }
+    @children
+}
+
+export component SwitchRow inherits Row {
+    in property <bool> on;
+    callback toggled(bool);
+    VerticalLayout { alignment: center; Switch { on: root.on; toggled(v) => { root.toggled(v); } } }
+}
+
+// A slider with its value: min..max in steps.
+export component Range inherits Rectangle {
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <string> shown;
+    in property <bool> enabled: true;
+    callback changed-to(float);
+    width: 320px;
+    min-height: 34px;
+    opacity: enabled ? 1 : 0.4;
+    accessible-role: slider;
+    accessible-value: value;
+    property <float> f: max(0, min(1, (value - minimum) / (maximum - minimum)));
+    track := Rectangle {
+        x: 0;
+        width: parent.width - 74px;
+        Rectangle { height: 6px; border-radius: 3px; background: Theme.surface2; }
+        Rectangle { x: 0; height: 6px; width: parent.width * root.f; border-radius: 3px; background: @linear-gradient(90deg, Theme.accent2 0%, Theme.accent 100%); }
+        Rectangle {
+            x: (parent.width - self.width) * root.f;
+            width: ta.pressed ? 22px : ta.has-hover ? 20px : 18px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Theme.text;
+            border-width: 4px;
+            border-color: Theme.accent;
+            animate width { duration: Theme.fast; }
+        }
+        ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            function set() {
+                root.changed-to(root.minimum + round(max(0, min(1, (self.mouse-x - 9px) / (self.width - 18px))) * (root.maximum - root.minimum) / root.step) * root.step);
+            }
+            pointer-event(e) => { if e.kind == PointerEventKind.down { self.set(); } }
+            moved => { if self.pressed { self.set(); } }
+        }
+    }
+    Label { x: parent.width - 62px; width: 62px; text: root.shown; horizontal-alignment: right; font-weight: 600; color: Theme.accent; }
+}
+
+// A choice drawn as a card: put a preview in it.
+export component Pick inherits Rectangle {
+    in property <string> title;
+    in property <bool> on;
+    in property <length> pad: 8px;
+    callback clicked();
+    // several in a row share it evenly
+    preferred-width: 0px;
+    border-radius: 16px;
+    background: on ? Theme.accent.with-alpha(0.16) : ta.has-hover ? Theme.surface2.with-alpha(0.7) : Theme.surface2.with-alpha(0.35);
+    border-width: on ? 2px : 1px;
+    border-color: on ? Theme.accent : Theme.line;
+    animate background, border-color { duration: Theme.fast; }
+    accessible-role: radio-button;
+    accessible-label: title;
+    accessible-checked: on;
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    VerticalLayout {
+        padding: root.pad;
+        spacing: 7px;
+        @children
+        if root.title != "": Label { text: root.title; height: 18px; horizontal-alignment: center; font-size: 12px; font-weight: root.on ? 700 : 500; color: root.on ? Theme.accent : Theme.text; }
+    }
+}
+
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <string> font: Theme.font;
+    callback clicked();
+    height: 32px;
+    width: l.preferred-width + 28px;
+    border-radius: 16px;
+    background: on ? Theme.accent : ta.has-hover ? Theme.surface2.brighter(0.15) : Theme.surface2;
+    animate background { duration: Theme.fast; }
+    l := Label { text: root.text; font-family: root.font; font-size: 12px; font-weight: 600; color: root.on ? Theme.on-accent : Theme.text; horizontal-alignment: center; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component Swatch inherits Rectangle {
+    in property <color> shade;
+    in property <bool> on;
+    callback clicked(color);
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    border-width: on ? 2px : 0px;
+    border-color: Theme.text;
+    Rectangle {
+        width: root.on ? 24px : ta.has-hover ? 32px : 28px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.shade;
+        border-width: 1px;
+        border-color: #ffffff30;
+        animate width { duration: Theme.fast; easing: ease-out; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(root.shade); } }
+}
+
+// Colour square (strong left to right, dark at the bottom) and a hue strip.
+export component Picker inherits Rectangle {
+    in-out property <float> hue;
+    in-out property <float> sat;
+    in-out property <float> val;
+    callback picked(color);
+    out property <color> shade: Colors.hsv(hue, sat, val);
+    public function show(c: color) {
+        // greys have no hue: keep the last one
+        if c.to-hsv().saturation > 0.01 { root.hue = c.to-hsv().hue; }
+        root.sat = c.to-hsv().saturation;
+        root.val = c.to-hsv().value;
+    }
+    height: 236px;
+    sq := Rectangle {
+        y: 0;
+        height: 190px;
+        border-radius: 14px;
+        clip: true;
+        background: Colors.hsv(root.hue, 1, 1);
+        Rectangle { background: @linear-gradient(90deg, white 0%, transparent 100%); }
+        Rectangle { background: @linear-gradient(0deg, black 0%, transparent 100%); }
+        TouchArea {
+            mouse-cursor: crosshair;
+            function set() {
+                root.sat = max(0, min(1, self.mouse-x / self.width));
+                root.val = max(0, min(1, 1 - self.mouse-y / self.height));
+                root.picked(root.shade);
+            }
+            pointer-event(e) => { if e.kind == PointerEventKind.down { self.set(); } }
+            moved => { if self.pressed { self.set(); } }
+        }
+    }
+    Rectangle {
+        x: root.sat * sq.width - 11px;
+        y: (1 - root.val) * sq.height - 11px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: root.shade;
+        border-width: 3px;
+        border-color: white;
+        drop-shadow-blur: 6px;
+        drop-shadow-color: #00000088;
+    }
+    strip := Rectangle {
+        y: parent.height - 30px;
+        height: 22px;
+        border-radius: 11px;
+        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.67%, #00ff00 33.33%, #00ffff 50%, #0000ff 66.67%, #ff00ff 83.33%, #ff0000 100%);
+        TouchArea {
+            mouse-cursor: pointer;
+            function set() {
+                root.hue = max(0, min(359.9, (self.mouse-x - 11px) / (self.width - 22px) * 360));
+                root.picked(root.shade);
+            }
+            pointer-event(e) => { if e.kind == PointerEventKind.down { self.set(); } }
+            moved => { if self.pressed { self.set(); } }
+        }
+        Rectangle { x: root.hue / 360 * (parent.width - self.width); width: 26px; height: 26px; border-radius: 13px; background: Colors.hsv(root.hue, 1, 1); border-width: 3px; border-color: white; }
+    }
+}

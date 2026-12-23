@@ -1,0 +1,282 @@
+// Small drawings of the desktop with the chosen look.
+import { Theme, Icons, Icon, Label } from "../../shell/ui/theme.slint";
+
+export struct Look {
+    base: color, surface: color, text: color, accent: color, accent2: color,
+    glass: float, radius: float,
+    // the bar
+    style: string, edge: string, thickness: float, title: bool, date: bool, media: bool, tray: bool, numbers: bool,
+    // the dock: "autohide", "always" or "off"
+    dock: string, dock-size: float,
+    // the windows
+    gaps-out: float, gaps-in: float, border: float, round: float, border-from: color, border-to: color,
+    clock: bool, card: bool, music: bool,
+}
+
+// A piece of the bar, placed along it (so one drawing works on every side).
+component Bit inherits Rectangle {
+    in property <bool> v;
+    in property <length> at;
+    in property <length> len;
+    in property <length> thick;
+    in property <length> across;
+    x: v ? (across - thick) / 2 : at;
+    y: v ? at : (across - thick) / 2;
+    width: v ? thick : len;
+    height: v ? len : thick;
+    border-radius: min(self.width, self.height) / 2;
+}
+
+component Panel inherits Bit {
+    in property <Look> look;
+    in property <bool> pill;
+    background: look.base.with-alpha(max(look.glass, 0.45));
+    border-width: 1px;
+    border-color: #ffffff22;
+    border-radius: pill ? min(self.width, self.height) / 2 : min(self.width / 2, self.height / 2, look.radius * self.thick / 44);
+}
+
+export component MiniBar inherits Rectangle {
+    in property <Look> look;
+    in property <string> time: "12:30";
+    in property <string> day: "Mon 1 Jan";
+    property <bool> v: look.edge == "left" || look.edge == "right";
+    property <length> t: v ? self.width : self.height;
+    property <length> l: v ? self.height : self.width;
+    property <bool> each: look.style == "pills";
+    property <bool> groups: look.style == "islands" || look.style == "dynamic";
+    property <bool> one: !each && !groups;
+    property <length> ws: each ? 1.45 * t : one ? 1.25 * t : 1.1 * t;
+    property <length> wsl: look.numbers ? 2.2 * t : 1.75 * t;
+    property <length> title: ws + wsl + (each ? 0.75 * t : 0.3 * t);
+    property <length> title-len: v ? 0.42 * t : 1.7 * t;
+    property <length> left-len: look.title ? title + title-len + 0.35 * t : ws + wsl + 0.3 * t;
+    property <length> tray-len: look.tray ? 1.1 * t : 0px;
+    property <length> right-len: 3.35 * t + tray-len;
+    property <length> clock-len: v ? 1.5 * t : look.date ? 4.4 * t : 2.4 * t;
+
+    if one: Panel { look: root.look; v: root.v; len: root.l; thick: root.t; across: root.t; border-radius: root.look.style == "full" ? 0px : min(root.t / 2, root.look.radius * root.t / 44); }
+    if groups: Panel { look: root.look; v: root.v; len: root.left-len; thick: root.t; across: root.t; }
+    if groups: Panel { look: root.look; v: root.v; at: root.l - root.right-len; len: root.right-len; thick: root.t; across: root.t; }
+    if each: Panel { look: root.look; pill: true; v: root.v; len: root.t; thick: root.t; across: root.t; }
+    if each: Panel { look: root.look; pill: true; v: root.v; at: 1.12 * root.t; len: root.wsl + 0.6 * root.t; thick: root.t; across: root.t; }
+    if each && look.title: Panel { look: root.look; pill: true; v: root.v; at: root.title - 0.32 * root.t; len: root.title-len + 0.64 * root.t; thick: root.t; across: root.t; }
+    if each && look.tray: Panel { look: root.look; pill: true; v: root.v; at: root.l - 4.65 * root.t; len: 1.15 * root.t; thick: root.t; across: root.t; }
+    if each: Panel { look: root.look; pill: true; v: root.v; at: root.l - 3.4 * root.t; len: 1.65 * root.t; thick: root.t; across: root.t; }
+    if each: Panel { look: root.look; pill: true; v: root.v; at: root.l - 1.65 * root.t; len: 1.65 * root.t; thick: root.t; across: root.t; }
+    if !one: Panel {
+        look: root.look;
+        pill: root.look.style != "islands";
+        v: root.v;
+        at: (root.l - root.clock-len) / 2;
+        len: root.clock-len;
+        thick: root.t;
+        across: root.t;
+        background: root.look.style == "dynamic" ? #050609 : root.look.base.with-alpha(max(root.look.glass, 0.45));
+    }
+
+    // logo, workspaces, title
+    Icon { image: Icons.nanoos; tint: root.look.accent; width: 0.4 * root.t; height: 0.36 * root.t; x: root.v ? (root.t - self.width) / 2 : root.one ? 0.45 * root.t : 0.32 * root.t; y: root.v ? (root.one ? 0.45 * root.t : 0.32 * root.t) : (root.t - self.height) / 2; }
+    for i in 4: Bit {
+        v: root.v;
+        across: root.t;
+        property <length> small: root.look.numbers ? 0.46 * root.t : 0.24 * root.t;
+        thick: small;
+        at: root.ws + i * (small + 0.12 * root.t) + (i > 1 ? 0.36 * root.t : 0px);
+        len: i == 1 ? small + 0.36 * root.t : small;
+        background: i == 1 ? root.look.accent : root.look.text.with-alpha(i == 0 ? 0.55 : 0.22);
+        if root.look.numbers: Text { text: i + 1; font-size: max(5px, 0.3 * root.t); font-weight: 700; color: i == 1 ? root.look.base : root.look.text; }
+    }
+    if look.title: Bit { v: root.v; across: root.t; thick: root.v ? 0.42 * root.t : 0.17 * root.t; at: root.title; len: root.title-len; border-radius: 0.09 * root.t; background: root.look.text.with-alpha(0.4); }
+
+    // the time
+    if !v: HorizontalLayout {
+        x: (parent.width - self.width) / 2;
+        width: self.preferred-width;
+        spacing: 0.25 * root.t;
+        Text { text: root.time; font-family: Theme.font; font-size: max(6px, 0.38 * root.t); font-weight: 700; color: root.look.style == "dynamic" ? white : root.look.text; vertical-alignment: center; }
+        if root.look.date && root.look.style != "dynamic": Text { text: root.day; font-family: Theme.font; font-size: max(5px, 0.27 * root.t); color: root.look.text.with-alpha(0.65); vertical-alignment: center; }
+    }
+    if v: VerticalLayout {
+        y: (parent.height - self.height) / 2;
+        height: self.preferred-height;
+        Text { text: "12"; font-family: Theme.font; font-size: max(6px, 0.38 * root.t); font-weight: 700; color: root.look.text; horizontal-alignment: center; }
+        Text { text: "30"; font-family: Theme.font; font-size: max(6px, 0.38 * root.t); font-weight: 700; color: root.look.accent; horizontal-alignment: center; }
+    }
+
+    // music, tray, status, bell and power
+    if look.media && !v && look.style != "dynamic": HorizontalLayout {
+        x: root.l - root.right-len - 1.5 * root.t;
+        width: 1.1 * root.t;
+        spacing: 1px;
+        for h in [0.2, 0.5, 0.35, 0.6, 0.3, 0.45]: Rectangle { height: h * root.t; y: (root.t - self.height) / 2; border-radius: 1px; background: root.look.accent2; }
+    }
+    if look.tray: Bit { v: root.v; across: root.t; thick: 0.3 * root.t; at: root.l - (root.each ? 4.45 : 4.1) * root.t; len: 0.3 * root.t; border-radius: 0.08 * root.t; background: root.look.accent2; }
+    if look.tray: Bit { v: root.v; across: root.t; thick: 0.3 * root.t; at: root.l - (root.each ? 4 : 3.65) * root.t; len: 0.3 * root.t; border-radius: 0.08 * root.t; background: root.look.text.with-alpha(0.7); }
+    for i in 3: Bit { v: root.v; across: root.t; thick: 0.26 * root.t; at: root.l - (3.05 - i * 0.42) * root.t; len: 0.26 * root.t; background: root.look.text.with-alpha(0.7); }
+    Bit { v: root.v; across: root.t; thick: 0.3 * root.t; at: root.l - 1.25 * root.t; len: 0.3 * root.t; background: root.look.text.with-alpha(0.7); }
+    Bit { v: root.v; across: root.t; thick: 0.3 * root.t; at: root.l - 0.7 * root.t; len: 0.3 * root.t; background: #ff6b81; }
+}
+
+component MiniWindow inherits Rectangle {
+    in property <Look> look;
+    in property <float> k;
+    in property <bool> active;
+    border-radius: look.round * k * 1px;
+    background: active && look.border > 0 ? @linear-gradient(45deg, look.border-from 0%, look.border-to 100%) : look.border > 0 ? #59595988 : transparent;
+    Rectangle {
+        property <length> b: root.look.border * root.k * 1px;
+        x: b;
+        y: b;
+        width: parent.width - 2 * b;
+        height: parent.height - 2 * b;
+        border-radius: max(0px, parent.border-radius - b);
+        background: root.look.surface;
+        clip: true;
+        for w[i] in [0.42, 0.7, 0.55, 0.63, 0.35]: Rectangle {
+            x: 14px * root.k * 2;
+            y: 14px * root.k * 2 + i * 20px * root.k * 1.6;
+            width: parent.width * w;
+            height: 8px * root.k * 1.6;
+            border-radius: self.height / 2;
+            background: i == 0 ? root.look.accent.with-alpha(0.8) : root.look.text.with-alpha(0.22);
+        }
+    }
+}
+
+// The whole desktop, small.
+export component MiniDesk inherits Rectangle {
+    in property <Look> look;
+    in property <image> wall;
+    in property <bool> has-wall;
+    // "windows", "widgets", "panel" or "show"
+    in property <string> scene: "windows";
+    in property <string> time: "12:30";
+    in property <string> day: "Mon 1 Jan";
+    // the drawn screen is this many pixels wide
+    in property <float> screen: 1500;
+    property <float> k: self.width / 1px / screen;
+    property <length> m: look.style == "full" ? 0px : max(look.gaps-out, 2) * k * 1px;
+    property <length> t: look.thickness * k * 1px;
+    property <length> go: look.gaps-out * k * 1px;
+    property <bool> v: look.edge == "left" || look.edge == "right";
+    property <length> dock-h: look.dock == "always" ? (look.dock-size + 30) * k * 1px : 0px;
+    // where the windows go
+    property <length> ax: go + (look.edge == "left" ? t + m : 0px);
+    property <length> ay: go + (look.edge == "top" ? t + m : 0px);
+    property <length> aw: self.width - ax - go - (look.edge == "right" ? t + m : 0px);
+    property <length> ah: self.height - ay - go - dock-h - (look.edge == "bottom" ? t + m : 0px);
+    property <length> gi: 2 * look.gaps-in * k * 1px;
+
+    height: self.width * 9 / 16;
+    border-radius: 14px;
+    clip: true;
+    background: @linear-gradient(160deg, look.base.darker(0.4) 0%, look.surface.brighter(0.3) 100%);
+    if has-wall: Image { source: root.wall; width: 100%; height: 100%; image-fit: cover; }
+
+    if scene == "windows": MiniWindow { look: root.look; k: root.k; active: true; x: root.ax; y: root.ay; width: (root.aw - root.gi) * 0.55; height: root.ah; }
+    if scene == "windows": MiniWindow { look: root.look; k: root.k; x: root.ax + (root.aw - root.gi) * 0.55 + root.gi; y: root.ay; width: (root.aw - root.gi) * 0.45; height: (root.ah - root.gi) / 2; }
+    if scene == "windows": MiniWindow { look: root.look; k: root.k; x: root.ax + (root.aw - root.gi) * 0.55 + root.gi; y: root.ay + (root.ah + root.gi) / 2; width: (root.aw - root.gi) * 0.45; height: (root.ah - root.gi) / 2; }
+
+    // one window, to see more of the wallpaper
+    if scene == "show": MiniWindow { look: root.look; k: root.k; active: true; x: root.ax + root.aw * 0.08; y: root.ay + root.ah * 0.1; width: root.aw * 0.5; height: root.ah * 0.52; }
+
+    // the quick settings panel
+    if scene == "panel": Rectangle {
+        property <length> pw: 400px * root.k;
+        x: root.width - pw - root.ax - (root.look.edge == "right" ? root.t + root.m : 0px);
+        y: root.ay;
+        width: pw;
+        height: min(root.ah, 520px * root.k);
+        border-radius: root.look.radius * 1.4 * root.k * 1px;
+        background: root.look.base.with-alpha(root.look.glass);
+        border-width: 1px;
+        border-color: #ffffff1c;
+        for i in 6: Rectangle {
+            property <length> tw: (parent.width - 36px * root.k) / 2;
+            x: 12px * root.k + mod(i, 2) * (tw + 12px * root.k);
+            y: 12px * root.k + floor(i / 2) * 72px * root.k;
+            width: tw;
+            height: 60px * root.k;
+            border-radius: min(self.height / 2, root.look.radius * root.k * 1px);
+            background: i == 0 || i == 3 ? root.look.accent : root.look.surface;
+        }
+        for v[i] in [0.65, 0.4]: Rectangle {
+            x: 12px * root.k;
+            y: (240px + i * 56px) * root.k;
+            width: parent.width - 24px * root.k;
+            height: 40px * root.k;
+            border-radius: self.height / 2;
+            background: root.look.surface;
+            Rectangle { x: 0; width: parent.width * v; border-radius: parent.border-radius; background: @linear-gradient(90deg, root.look.accent 0%, root.look.accent2 100%); }
+        }
+        for i in 3: Rectangle {
+            x: 12px * root.k;
+            y: (364px + i * 48px) * root.k;
+            width: parent.width - 24px * root.k;
+            height: 40px * root.k;
+            border-radius: min(self.height / 2, root.look.radius * 0.7 * root.k * 1px);
+            background: root.look.surface.with-alpha(0.7);
+        }
+    }
+    if scene == "panel": MiniWindow { look: root.look; k: root.k; active: true; x: root.ax; y: root.ay; width: root.aw * 0.6; height: root.ah; }
+
+    if scene == "widgets" && look.clock: VerticalLayout {
+        x: root.width * 0.06;
+        y: root.height * 0.16;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        Text { text: root.time; font-family: Theme.font; font-size: 120px * root.k; font-weight: 800; color: root.look.text; }
+        Text { text: root.day; font-family: Theme.font; font-size: 34px * root.k; color: root.look.accent; }
+    }
+    if scene == "widgets" && look.card: Rectangle {
+        x: root.width * 0.72;
+        y: root.height * 0.16;
+        width: root.width * 0.23;
+        height: root.height * 0.46;
+        border-radius: root.look.radius * root.k * 1px;
+        background: root.look.base.with-alpha(root.look.glass);
+        for i in 5: Rectangle { x: parent.width * 0.1; y: parent.height * (0.1 + i * 0.1); width: parent.width * (i == 0 ? 0.5 : 0.75); height: parent.height * 0.045; border-radius: self.height / 2; background: i == 0 ? root.look.accent : root.look.text.with-alpha(0.3); }
+        for i in 3: Rectangle { x: parent.width * (0.1 + i * 0.29); y: parent.height * 0.68; width: parent.width * 0.21; height: self.width; border-radius: self.width / 2; border-width: 5px * root.k; border-color: i == 1 ? root.look.accent2 : root.look.accent; }
+    }
+    if scene == "widgets" && look.music: Rectangle {
+        x: root.width * 0.06;
+        y: root.height * 0.72;
+        width: root.width * 0.34;
+        height: root.height * 0.18;
+        border-radius: root.look.radius * root.k * 1px;
+        background: root.look.base.with-alpha(root.look.glass);
+        Rectangle { x: parent.height * 0.14; width: parent.height * 0.72; height: self.width; border-radius: 10px * root.k; background: @linear-gradient(135deg, root.look.accent 0%, root.look.accent2 100%); }
+        for h[i] in [0.3, 0.6, 0.45, 0.8, 0.5, 0.7, 0.35, 0.6, 0.4]: Rectangle { x: parent.height + i * parent.width * 0.06; width: parent.width * 0.03; height: parent.height * h * 0.8; border-radius: self.width / 2; background: root.look.accent; }
+    }
+
+    MiniBar {
+        look: root.look;
+        time: root.time;
+        day: root.day;
+        x: root.look.edge == "right" ? root.width - root.m - self.width : root.m;
+        y: root.look.edge == "bottom" ? root.height - root.m - self.height : root.m;
+        width: root.v ? root.t : root.width - 2 * root.m;
+        height: root.v ? root.height - 2 * root.m : root.t;
+    }
+
+    if look.dock != "off": Rectangle {
+        property <length> s: root.look.dock-size * root.k * 1px;
+        width: 6 * (s + 10px * root.k) + 10px * root.k;
+        height: s + 20px * root.k;
+        // a hidden dock peeks out a little
+        y: root.height - (root.look.edge == "bottom" ? root.t + root.m : 0px) - (root.look.dock == "always" || root.scene == "widgets" || root.scene == "show" ? self.height + 8px * root.k : self.height * 0.3);
+        border-radius: min(self.height / 2, (root.look.radius + 6) * root.k * 1px);
+        background: root.look.base.with-alpha(max(root.look.glass, 0.45));
+        border-width: 1px;
+        border-color: #ffffff22;
+        for i in 6: Rectangle {
+            x: 10px * root.k + i * (parent.s + 10px * root.k);
+            y: 10px * root.k;
+            width: parent.s;
+            height: parent.s;
+            border-radius: self.width * 0.26;
+            background: i == 0 ? root.look.accent : i == 3 ? root.look.accent2 : root.look.text.with-alpha(0.25 + i * 0.08);
+        }
+    }
+}

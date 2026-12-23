@@ -48,6 +48,13 @@ pub fn eval(lua: &str) {
     let _ = request(&format!("eval {lua}"));
 }
 
+/// The gap Hyprland leaves between the windows and the screen edge.
+pub fn gaps_out() -> Option<i32> {
+    #[derive(Deserialize)]
+    struct Opt { css: String }
+    json::<Opt>("getoption general:gaps_out")?.css.split_whitespace().filter_map(|v| v.parse().ok()).max()
+}
+
 pub fn exec(cmd: &str) {
     dispatch(&format!("hl.dsp.exec_cmd({})", lua_str(cmd)));
 }

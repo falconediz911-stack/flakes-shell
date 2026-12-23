@@ -1,0 +1,636 @@
+// Flakes Settings.
+import { Theme, Icons, Icon, Label } from "../../shell/ui/theme.slint";
+import { Look, MiniDesk, MiniBar } from "preview.slint";
+import { Switch, Btn, Field, Card, Row, SwitchRow, Range, Pick, Chip, Swatch, Picker } from "parts.slint";
+export { Theme, Look }
+
+export struct PresetItem { name: string, desc: string, look: Look, wall: image, has-wall: bool, on: bool, mine: bool }
+export struct Scheme { name: string, base: color, accent: color, accent2: color, on: bool }
+export struct WallItem { name: string, path: string, thumb: image, ready: bool, on: bool, video: bool }
+export struct AppItem { id: string, name: string, icon: image, on: bool }
+export struct KeyItem { keys: [string], what: string }
+export struct KeyGroup { title: string, keys: [KeyItem] }
+export struct FontItem { name: string, on: bool }
+
+// Everything shown; Rust fills it from ~/.config/flakes/config.toml.
+export global S {
+    in property <Look> look;
+    in property <image> wall;
+    in property <bool> has-wall;
+    in property <string> wall-name;
+    in property <string> time: "12:30";
+    in property <string> day;
+    in property <string> version;
+
+    in property <[PresetItem]> presets;
+    in property <float> glass;
+    in property <float> radius;
+    in property <float> slow;
+    in property <[FontItem]> fonts;
+
+    in property <bool> from-wall;
+    in property <bool> own-accent;
+    in property <bool> own-accent2;
+    in property <bool> own-base;
+    in property <string> hex;
+    in property <[Scheme]> schemes;
+    in property <[color]> swatches;
+    in property <[color]> base-swatches;
+
+    in property <bool> clock24;
+
+    in property <[AppItem]> pinned;
+    in property <[AppItem]> found;
+
+    in property <bool> manage;
+    in property <bool> accent-border;
+    in property <bool> round-windows;
+
+    in property <[WallItem]> walls;
+    in-out property <int> wall-tab: 3;
+    in property <bool> pause;
+    in property <[string]> dirs;
+    in property <[string]> more-dirs;
+
+    in property <string> terminal;
+    in property <string> files;
+    in property <string> browser;
+    in property <[FontItem]> terminals;
+    in property <[FontItem]> file-apps;
+    in property <[FontItem]> browsers;
+
+    in property <[string]> rices;
+    in property <[KeyGroup]> keys;
+    in-out property <string> note;
+
+    // 0 accent, 1 second accent, 2 background
+    in-out property <int> which: 0;
+
+    callback flag(string, bool);
+    callback number(string, float);
+    callback text(string, string);
+    callback shade(color);
+    callback do(string, string);
+}
+
+component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    height: 40px;
+    border-radius: 12px;
+    background: on ? Theme.accent.with-alpha(0.18) : ta.has-hover ? #ffffff0d : transparent;
+    animate background { duration: Theme.fast; }
+    accessible-role: tab;
+    accessible-label: text;
+    Rectangle { x: 0; width: 3px; height: root.on ? 18px : 0px; border-radius: 1.5px; background: Theme.accent; animate height { duration: Theme.med; easing: ease-out; } }
+    HorizontalLayout {
+        padding-left: 14px;
+        spacing: 12px;
+        Icon { image: root.icon; tint: root.on ? Theme.accent : Theme.subtext; y: (parent.height - self.height) / 2; }
+        Label { text: root.text; font-weight: root.on ? 700 : 500; color: root.on ? Theme.text : Theme.subtext; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A scrolling page.
+component Page inherits Flickable {
+    in property <string> title;
+    in property <string> desc;
+    interactive: false;
+    content-height: col.preferred-height;
+    content-width: self.width;
+    col := VerticalLayout {
+        width: root.width;
+        padding: 26px;
+        padding-top: 22px;
+        spacing: 16px;
+        alignment: start;
+        VerticalLayout {
+            spacing: 3px;
+            Label { text: root.title; font-size: 24px; font-weight: 800; }
+            Label { text: root.desc; color: Theme.subtext; }
+        }
+        @children
+    }
+    // where you are on the page
+    if root.content-height > root.height + 1px: Rectangle {
+        x: root.width - 9px;
+        y: -root.content-y + 6px + (root.height - 12px - self.height) * (-root.content-y / (root.content-height - root.height));
+        width: 4px;
+        height: max(40px, (root.height - 12px) * root.height / root.content-height);
+        border-radius: 2px;
+        background: Theme.text.with-alpha(0.22);
+    }
+}
+
+component Preview inherits MiniDesk {
+    look: S.look;
+    wall: S.wall;
+    has-wall: S.has-wall;
+    time: S.time;
+    day: S.day;
+}
+
+component LookPage inherits Page {
+    property <int> cols: self.width > 900px ? 4 : 3;
+    property <length> cw: (self.width - 52px - (cols - 1) * 12px) / cols;
+    title: "Look";
+    desc: "Pick a preset, then make it yours.";
+    HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout { alignment: start; Preview { width: root.width * 0.46; scene: "panel"; } }
+        Card {
+            title: "Fine-tune";
+            Row { title: "Glass"; Range { width: 230px; value: S.glass * 100; minimum: 20; maximum: 100; shown: round(S.glass * 100) + "%"; changed-to(v) => { S.number("glass", v / 100); } } }
+            Row { title: "Corners"; Range { width: 230px; value: S.radius; maximum: 32; shown: round(S.radius) + " px"; changed-to(v) => { S.number("radius", v); } } }
+            Row { title: "Animations"; Range { width: 230px; value: S.slow * 100; minimum: 40; maximum: 200; step: 10; shown: S.slow < 0.85 ? "Snappy" : S.slow > 1.25 ? "Dreamy" : "Normal"; changed-to(v) => { S.number("slow", v / 100); } } }
+        }
+    }
+    Card {
+        title: "Presets";
+        desc: "A preset changes the colours, bar, dock and widgets at once.";
+        Rectangle {
+            height: ceil(S.presets.length / root.cols) * (root.cw * 9 / 16 + 62px) - 10px;
+            for p[i] in S.presets: Pick {
+                property <length> w: (parent.width - (root.cols - 1) * 12px) / root.cols;
+                x: mod(i, root.cols) * (w + 12px);
+                y: floor(i / root.cols) * (root.cw * 9 / 16 + 62px);
+                width: w;
+                height: root.cw * 9 / 16 + 52px;
+                on: p.on;
+                clicked => { S.do("preset", p.name); }
+                MiniDesk { width: parent.width - 16px; screen: 1100; scene: "show"; look: p.look; wall: p.wall; has-wall: p.has-wall; time: S.time; day: S.day; border-radius: 10px; }
+                Label { text: p.name; horizontal-alignment: center; font-weight: 700; color: p.on ? Theme.accent : Theme.text; height: 16px; }
+                Label { text: p.desc; horizontal-alignment: center; font-size: 11px; color: Theme.subtext; height: 14px; }
+            }
+        }
+        Row {
+            title: "Save this look";
+            desc: "Keeps it here as a preset of your own.";
+            VerticalLayout { alignment: center; name := Field { width: 200px; placeholder: "Name"; accepted(t) => { S.do("save-preset", t); self.clear(); } } }
+        }
+        for p in S.presets: Rectangle {
+            height: p.mine ? 34px : 0px;
+            visible: p.mine;
+            if p.mine: HorizontalLayout { Label { text: p.name; horizontal-stretch: 1; } Btn { text: "Delete"; danger: true; clicked => { S.do("delete-preset", p.name); } } }
+        }
+    }
+    Card {
+        title: "Font";
+        Rectangle {
+            height: ceil(S.fonts.length / 5) * 40px - 8px;
+            for f[i] in S.fonts: Chip { x: mod(i, 5) * (parent.width / 5); y: floor(i / 5) * 40px; width: parent.width / 5 - 8px; text: f.name; font: f.name; on: f.on; clicked => { S.do("font", f.name); } }
+        }
+    }
+}
+
+component ColourTab inherits Pick {
+    in property <color> shade;
+    in property <string> name;
+    in property <string> state;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 12px;
+        Rectangle { width: 38px; height: 38px; border-radius: 19px; background: root.shade; border-width: 1px; border-color: #ffffff30; }
+        VerticalLayout { alignment: center; horizontal-stretch: 1; Label { text: root.name; font-weight: 700; } Label { text: root.state; font-size: 11px; color: Theme.subtext; } }
+    }
+}
+
+component ColoursPage inherits Page {
+    title: "Colours";
+    desc: "From your wallpaper, a ready-made scheme, or exactly the ones you want.";
+    function current() -> color { return S.which == 0 ? S.look.accent : S.which == 1 ? S.look.accent2 : S.look.base; }
+    init => { pick.show(root.current()); }
+    // a new colour from elsewhere (a scheme, the hex field, the wallpaper)
+    property <color> live: S.which == 0 ? S.look.accent : S.which == 1 ? S.look.accent2 : S.look.base;
+    changed live => { if live != pick.shade { pick.show(live); } }
+    HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout { alignment: start; Preview { width: root.width * 0.46; scene: "panel"; } }
+        Card {
+            title: "Where they come from";
+            SwitchRow { title: "Follow the wallpaper"; desc: "The colours change with every wallpaper. A colour you pick yourself stays."; on: S.from-wall; toggled(v) => { S.flag("from-wall", v); } }
+            Label { text: "Schemes"; font-weight: 600; }
+            Rectangle {
+                property <length> w: (self.width - 24px) / 4;
+                height: ceil(S.schemes.length / 4) * 58px - 8px;
+                for c[i] in S.schemes: Pick {
+                    x: mod(i, 4) * (parent.w + 8px);
+                    y: floor(i / 4) * 58px;
+                    width: parent.w;
+                    height: 50px;
+                    pad: 5px;
+                    on: c.on;
+                    clicked => { S.do("scheme", c.name); }
+                    Rectangle {
+                        height: 22px;
+                        border-radius: 8px;
+                        background: c.base;
+                        Rectangle { x: 6px; width: parent.width - 12px; height: 8px; border-radius: 4px; background: @linear-gradient(90deg, c.accent 0%, c.accent2 100%); }
+                    }
+                    Label { text: c.name; font-size: 10px; horizontal-alignment: center; height: 11px; }
+                }
+            }
+        }
+    }
+    Card {
+        HorizontalLayout {
+            spacing: 12px;
+            ColourTab { horizontal-stretch: 1; name: "Accent"; shade: S.look.accent; state: S.own-accent ? "Your colour" : "Automatic"; on: S.which == 0; clicked => { S.which = 0; pick.show(root.current()); } }
+            ColourTab { horizontal-stretch: 1; name: "Second accent"; shade: S.look.accent2; state: S.own-accent2 ? "Your colour" : "Automatic"; on: S.which == 1; clicked => { S.which = 1; pick.show(root.current()); } }
+            ColourTab { horizontal-stretch: 1; name: "Panels"; shade: S.look.base; state: S.own-base ? "Your colour" : "Automatic"; on: S.which == 2; clicked => { S.which = 2; pick.show(root.current()); } }
+        }
+        HorizontalLayout {
+            spacing: 22px;
+            pick := Picker { horizontal-stretch: 1; picked(c) => { S.shade(c); } }
+            VerticalLayout {
+                width: 330px;
+                spacing: 14px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Rectangle { width: 36px; border-radius: 10px; background: root.live; border-width: 1px; border-color: #ffffff30; }
+                    Field { mono: true; value: S.hex; placeholder: "#7cc4ff"; accepted(t) => { S.do("hex", t); } edited(t) => { S.do("hex", t); } }
+                    Btn { height: 36px; text: "Automatic"; enabled: S.which == 0 ? S.own-accent : S.which == 1 ? S.own-accent2 : S.own-base; clicked => { S.do("auto-colour", ""); } }
+                }
+                Rectangle {
+                    property <[color]> list: S.which == 2 ? S.base-swatches : S.swatches;
+                    height: ceil(self.list.length / 8) * 41px;
+                    for c[i] in self.list: Swatch { x: mod(i, 8) * 41px; y: floor(i / 8) * 41px; shade: c; on: c == root.live; clicked(c) => { S.shade(c); } }
+                }
+            }
+        }
+    }
+}
+
+component StylePick inherits Pick {
+    in property <string> kind;
+    in property <Look> look: S.look;
+    on: S.look.style == kind;
+    clicked => { S.text("style", root.kind); }
+    Rectangle {
+        height: 44px;
+        border-radius: 10px;
+        clip: true;
+        background: @linear-gradient(160deg, Theme.base.darker(0.3) 0%, Theme.surface2 100%);
+        MiniBar {
+            property <Look> l: { style: root.kind, edge: "top", base: S.look.base, surface: S.look.surface, text: S.look.text, accent: S.look.accent, accent2: S.look.accent2, glass: 0.95, radius: S.look.radius, thickness: 44, title: false, date: false, media: false, tray: false, numbers: false };
+            look: l;
+            time: S.time;
+            x: root.kind == "full" ? 0px : 5px;
+            y: root.kind == "full" ? 0px : 5px;
+            width: parent.width - 2 * self.x;
+            height: 12px;
+        }
+    }
+}
+
+component EdgePick inherits Pick {
+    in property <string> kind;
+    on: S.look.edge == kind;
+    clicked => { S.text("edge", root.kind); }
+    Rectangle {
+        height: 44px;
+        border-radius: 8px;
+        background: Theme.base;
+        border-width: 1px;
+        border-color: Theme.line;
+        Rectangle {
+            property <bool> v: root.kind == "left" || root.kind == "right";
+            width: v ? 8px : parent.width - 8px;
+            height: v ? parent.height - 8px : 8px;
+            x: root.kind == "right" ? parent.width - self.width - 4px : 4px;
+            y: root.kind == "bottom" ? parent.height - self.height - 4px : 4px;
+            border-radius: 4px;
+            background: root.on ? Theme.accent : Theme.subtext;
+        }
+    }
+}
+
+component BarPage inherits Page {
+    title: "Bar";
+    desc: "Five styles, four sides.";
+    HorizontalLayout { alignment: center; Preview { width: min(root.width - 52px, 640px); } }
+    Card {
+        title: "Style";
+        HorizontalLayout {
+            spacing: 10px;
+            StylePick { horizontal-stretch: 1; kind: "full"; title: "Full"; }
+            StylePick { horizontal-stretch: 1; kind: "floating"; title: "Floating"; }
+            StylePick { horizontal-stretch: 1; kind: "islands"; title: "Islands"; }
+            StylePick { horizontal-stretch: 1; kind: "pills"; title: "Pills"; }
+            StylePick { horizontal-stretch: 1; kind: "dynamic"; title: "Dynamic island"; }
+        }
+        if S.look.style == "dynamic": Label { text: "The island grows for the volume and notifications. Hover it for the music or a big clock."; color: Theme.subtext; font-size: 12px; }
+    }
+    Card {
+        title: "Position";
+        HorizontalLayout {
+            spacing: 10px;
+            EdgePick { horizontal-stretch: 1; kind: "top"; title: "Top"; }
+            EdgePick { horizontal-stretch: 1; kind: "bottom"; title: "Bottom"; }
+            EdgePick { horizontal-stretch: 1; kind: "left"; title: "Left"; }
+            EdgePick { horizontal-stretch: 1; kind: "right"; title: "Right"; }
+        }
+        Row { title: "Thickness"; Range { value: S.look.thickness; minimum: 34; maximum: 64; shown: round(S.look.thickness) + " px"; changed-to(v) => { S.number("thickness", v); } } }
+    }
+    Card {
+        title: "What it shows";
+        SwitchRow { title: "Window title"; desc: "The focused window (its icon on the left and right)."; on: S.look.title; toggled(v) => { S.flag("title", v); } }
+        SwitchRow { title: "Date"; desc: "Next to the clock."; on: S.look.date; toggled(v) => { S.flag("date", v); } }
+        SwitchRow { title: "24-hour clock"; on: S.clock24; toggled(v) => { S.flag("clock24", v); } }
+        SwitchRow { title: "Music"; desc: "Title and visualizer while something plays."; on: S.look.media; toggled(v) => { S.flag("media", v); } }
+        SwitchRow { title: "Tray icons"; desc: "Apps that run in the background."; on: S.look.tray; toggled(v) => { S.flag("tray", v); } }
+        SwitchRow { title: "Workspace numbers"; desc: "Instead of dots."; on: S.look.numbers; toggled(v) => { S.flag("numbers", v); } }
+    }
+}
+
+component DockPage inherits Page {
+    title: "Dock";
+    desc: "Your apps at the bottom of the screen.";
+    HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout { alignment: start; Preview { width: root.width * 0.46; } }
+        Card {
+            title: "Behaviour";
+            for o in [{ id: "autohide", name: "Hides when a window needs the space" }, { id: "always", name: "Always shown" }, { id: "off", name: "Off" }]: Pick {
+                height: 40px;
+                on: S.look.dock == o.id;
+                clicked => { S.text("dock", o.id); }
+                Label { text: o.name; horizontal-alignment: center; font-weight: 600; }
+            }
+            Row { title: "Icons"; Range { width: 230px; value: S.look.dock-size; minimum: 32; maximum: 80; shown: round(S.look.dock-size) + " px"; changed-to(v) => { S.number("dock-size", v); } } }
+        }
+    }
+    Card {
+        title: "Pinned apps";
+        desc: "The arrows change the order.";
+        Rectangle {
+            property <int> cols: max(1, floor(self.width / 118px));
+            height: ceil(S.pinned.length / cols) * 112px;
+            for a[i] in S.pinned: Rectangle {
+                x: mod(i, parent.cols) * 118px;
+                y: floor(i / parent.cols) * 112px;
+                width: 110px;
+                height: 104px;
+                border-radius: 14px;
+                background: hov.has-hover || l.has-hover || r.has-hover || d.has-hover ? Theme.surface2 : Theme.surface2.with-alpha(0.45);
+                hov := TouchArea { }
+                Image { source: a.icon; y: 12px; width: 40px; height: 40px; image-fit: contain; }
+                Label { text: a.name; y: 56px; height: 16px; width: 100px; horizontal-alignment: center; font-size: 11px; }
+                HorizontalLayout {
+                    y: 76px;
+                    height: 24px;
+                    alignment: center;
+                    spacing: 4px;
+                    l := TouchArea { width: 26px; clicked => { S.do("pin-left", a.id); } Icon { image: Icons.chevron-left; width: 14px; height: 14px; tint: l.has-hover ? Theme.accent : Theme.subtext; } }
+                    d := TouchArea { width: 26px; clicked => { S.do("unpin", a.id); } Icon { image: Icons.close; width: 13px; height: 13px; tint: d.has-hover ? Theme.danger : Theme.subtext; } }
+                    r := TouchArea { width: 26px; clicked => { S.do("pin-right", a.id); } Icon { image: Icons.chevron-right; width: 14px; height: 14px; tint: r.has-hover ? Theme.accent : Theme.subtext; } }
+                }
+            }
+        }
+        Field { placeholder: "Find an app to pin"; edited(t) => { S.do("find-app", t); } }
+        for a in S.found: HorizontalLayout {
+            height: 36px;
+            spacing: 12px;
+            Image { source: a.icon; width: 26px; image-fit: contain; }
+            Label { text: a.name; horizontal-stretch: 1; }
+            Btn { text: a.on ? "Unpin" : "Pin"; primary: !a.on; clicked => { S.do(a.on ? "unpin" : "pin", a.id); } }
+        }
+    }
+}
+
+component WindowsPage inherits Page {
+    title: "Windows";
+    desc: "Gaps, borders and corners of every window.";
+    HorizontalLayout { alignment: center; Preview { width: min(root.width - 52px, 640px); screen: 1100; } }
+    Card {
+        SwitchRow { title: "Let Flakes style the windows"; desc: "Off: your own Hyprland settings stay as they are. The bar lines up with the gaps either way."; on: S.manage; toggled(v) => { S.flag("manage", v); } }
+        Row { title: "Gap to the screen edge"; Range { enabled: S.manage; value: S.look.gaps-out; maximum: 40; shown: round(S.look.gaps-out) + " px"; changed-to(v) => { S.number("gaps-out", v); } } }
+        Row { title: "Gap between windows"; Range { enabled: S.manage; value: S.look.gaps-in; maximum: 24; shown: round(S.look.gaps-in) + " px"; changed-to(v) => { S.number("gaps-in", v); } } }
+        Row { title: "Border"; Range { enabled: S.manage; value: S.look.border; maximum: 8; shown: S.look.border < 1 ? "None" : round(S.look.border) + " px"; changed-to(v) => { S.number("border", v); } } }
+        if S.manage: SwitchRow { title: "Border in your accent colours"; desc: "A gradient of both accents around the focused window."; on: S.accent-border; toggled(v) => { S.flag("accent-border", v); } }
+        if S.manage: SwitchRow { title: "Same corners as the panels"; on: S.round-windows; toggled(v) => { S.flag("round-windows", v); } }
+    }
+}
+
+component WallpapersPage inherits Page {
+    property <int> cols: 4;
+    property <length> w: (self.width - 88px - (cols - 1) * 10px) / cols;
+    property <length> h: w * 9 / 16 + 28px;
+    title: "Wallpapers";
+    desc: "SUPER + W opens the big carousel any time.";
+    HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout { alignment: start; Preview { width: root.width * 0.46; scene: "widgets"; } }
+        Card {
+            title: "On your desktop";
+            Label { text: S.wall-name; color: Theme.accent; font-weight: 600; }
+            SwitchRow { title: "Pause when covered"; desc: "Videos and live wallpapers stop while windows cover them."; on: S.pause; toggled(v) => { S.flag("pause", v); } }
+            HorizontalLayout { alignment: start; Btn { text: "Open the carousel"; has-icon: true; icon: Icons.picture; primary: true; clicked => { S.do("carousel", ""); } } }
+        }
+    }
+    Card {
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for t in [{ i: 3, n: "Live" }, { i: 0, n: "NanoOS" }, { i: 1, n: "Yours" }, { i: 2, n: "Videos" }]: Chip { text: t.n; on: S.wall-tab == t.i; clicked => { S.wall-tab = t.i; S.do("wall-tab", ""); } }
+        }
+        if S.walls.length == 0: Label { text: "Nothing here yet. Add a folder below."; color: Theme.subtext; }
+        Rectangle {
+            height: ceil(S.walls.length / root.cols) * (root.h + 10px);
+            for p[i] in S.walls: Rectangle {
+                x: mod(i, root.cols) * (root.w + 10px);
+                y: floor(i / root.cols) * (root.h + 10px);
+                width: root.w;
+                height: root.h;
+                border-radius: 12px;
+                background: ta.has-hover ? Theme.surface2 : transparent;
+                Rectangle {
+                    y: 0;
+                    height: root.w * 9 / 16;
+                    border-radius: 12px;
+                    clip: true;
+                    background: Theme.surface2;
+                    if p.ready: Image { source: p.thumb; width: 100%; height: 100%; image-fit: cover; }
+                    if p.video: Icon { x: 8px; y: 8px; image: Icons.video; width: 16px; height: 16px; tint: white; }
+                }
+                Rectangle { y: 0; height: root.w * 9 / 16; border-radius: 12px; border-width: p.on ? 3px : 0px; border-color: Theme.accent; }
+                Label { y: parent.height - 24px; height: 20px; x: 6px; width: parent.width - 12px; text: p.name; font-size: 11px; horizontal-alignment: center; color: p.on ? Theme.accent : Theme.text; }
+                ta := TouchArea { mouse-cursor: pointer; clicked => { S.do("wallpaper", p.path); } }
+            }
+        }
+    }
+    Card {
+        title: "Your folders";
+        for d in S.dirs: HorizontalLayout {
+            height: 34px;
+            spacing: 12px;
+            Icon { image: Icons.folder; tint: Theme.accent; y: (parent.height - self.height) / 2; }
+            Label { text: d; horizontal-stretch: 1; }
+            Btn { text: "Remove"; enabled: S.dirs.length > 1; clicked => { S.do("remove-dir", d); } }
+        }
+        if S.more-dirs.length > 0: Label { text: "Add one"; font-weight: 600; }
+        if S.more-dirs.length > 0: Rectangle {
+            height: ceil(S.more-dirs.length / 3) * 40px - 8px;
+            for d[i] in S.more-dirs: Chip { x: mod(i, 3) * (parent.width / 3); y: floor(i / 3) * 40px; width: parent.width / 3 - 8px; text: "+ " + d; clicked => { S.do("add-dir", d); } }
+        }
+    }
+}
+
+component WidgetsPage inherits Page {
+    title: "Widgets";
+    desc: "On your desktop, behind the windows. SUPER + A hides everything else.";
+    HorizontalLayout { alignment: center; Preview { width: min(root.width - 52px, 640px); scene: "widgets"; } }
+    Card {
+        SwitchRow { title: "Clock"; desc: "Big time, date and a greeting."; on: S.look.clock; toggled(v) => { S.flag("w-clock", v); } }
+        SwitchRow { title: "System card"; desc: "OS, kernel, CPU, GPU, memory and live rings."; on: S.look.card; toggled(v) => { S.flag("w-card", v); } }
+        SwitchRow { title: "Now playing"; desc: "Cover, title and the visualizer."; on: S.look.music; toggled(v) => { S.flag("w-media", v); } }
+        Row { title: "Arrange"; desc: "Drag them where you want; SUPER + SHIFT + A when you are done."; VerticalLayout { alignment: center; Btn { text: "Arrange"; primary: true; clicked => { S.do("arrange", ""); } } } }
+    }
+}
+
+component AppChoice inherits VerticalLayout {
+    in property <string> title;
+    in property <string> desc;
+    in property <string> key;
+    in property <string> value;
+    in property <[FontItem]> options;
+    spacing: 10px;
+    Row { title: root.title; desc: root.desc; VerticalLayout { alignment: center; Field { width: 300px; mono: true; value: root.value; edited(t) => { S.text(root.key, t); } } } }
+    HorizontalLayout { alignment: start; spacing: 8px; for o in root.options: Chip { text: o.name; on: o.on; clicked => { S.text(root.key, o.name); } } }
+}
+
+component AppsPage inherits Page {
+    title: "Apps";
+    desc: "What the keys and buttons open.";
+    Card { AppChoice { title: "Terminal"; desc: "SUPER + Q"; key: "terminal"; value: S.terminal; options: S.terminals; } }
+    Card { AppChoice { title: "Files"; desc: "SUPER + E"; key: "files"; value: S.files; options: S.file-apps; } }
+    Card { AppChoice { title: "Browser"; desc: "SUPER + B"; key: "browser"; value: S.browser; options: S.browsers; } }
+}
+
+component SharePage inherits Page {
+    title: "Share your rice";
+    desc: "Your whole look in one small file.";
+    HorizontalLayout { alignment: center; Preview { width: min(root.width - 52px, 560px); scene: "panel"; } }
+    Card {
+        Row { title: "Save it to a file"; desc: "~/flakes-rice.toml, for a friend or as a backup."; VerticalLayout { alignment: center; Btn { text: "Save"; primary: true; has-icon: true; icon: Icons.download; clicked => { S.do("export", ""); } } } }
+        Row { title: "Take a picture of it"; desc: "Rice mode: only the wallpaper and widgets. SUPER + A brings everything back."; VerticalLayout { alignment: center; Btn { text: "Show off"; clicked => { S.do("rice", ""); } } } }
+    }
+    Card {
+        title: "Import a rice";
+        desc: S.rices.length == 0 ? "Put a Flakes .toml file in Downloads, Desktop or your home folder." : "Found in Downloads, Desktop and your home folder. It becomes one of your presets.";
+        for f in S.rices: HorizontalLayout { height: 34px; Label { text: f; horizontal-stretch: 1; } Btn { text: "Import"; clicked => { S.do("import", f); } } }
+    }
+}
+
+component KeysPage inherits Page {
+    title: "Keys";
+    desc: "SUPER is the Windows key.";
+    for g in S.keys: Card {
+        title: g.title;
+        Rectangle {
+            height: ceil(g.keys.length / 2) * 38px;
+            for k[i] in g.keys: Label {
+                x: mod(i, 2) * (parent.width / 2) + 214px;
+                y: floor(i / 2) * 38px;
+                width: parent.width / 2 - 220px;
+                height: 34px;
+                text: k.what;
+                color: Theme.subtext;
+            }
+            for k[i] in g.keys: HorizontalLayout {
+                x: mod(i, 2) * (parent.width / 2);
+                y: floor(i / 2) * 38px;
+                width: 210px;
+                height: 34px;
+                spacing: 5px;
+                alignment: start;
+                for c in k.keys: Rectangle {
+                    y: 4px;
+                    height: 26px;
+                    width: c == "+" || c == "or" ? cap.preferred-width + 2px : max(28px, cap.preferred-width + 16px);
+                    border-radius: 7px;
+                    background: c == "+" || c == "or" ? transparent : Theme.surface2;
+                    border-width: c == "+" || c == "or" ? 0px : 1px;
+                    border-color: #ffffff1c;
+                    cap := Label { text: c; font-size: 11px; font-weight: 600; horizontal-alignment: center; color: c == "+" || c == "or" ? Theme.subtext : Theme.text; }
+                }
+            }
+        }
+    }
+}
+
+export component Settings inherits Window {
+    title: "Flakes Settings";
+    icon: Icons.nanoos;
+    preferred-width: 1180px;
+    preferred-height: 780px;
+    min-width: 900px;
+    min-height: 560px;
+    background: Theme.base;
+    default-font-family: Theme.font;
+    in-out property <string> page: "Look";
+    callback leave();
+    init => { fs.focus(); }
+
+    // Escape anywhere closes it, also from a text field
+    fs := FocusScope {
+        key-pressed(e) => { if e.text == Key.Escape { root.leave(); return accept; } reject }
+        HorizontalLayout {
+            Rectangle {
+                width: 214px;
+                background: Theme.surface.with-alpha(0.35);
+                VerticalLayout {
+                    padding: 14px;
+                    padding-top: 20px;
+                    spacing: 3px;
+                    HorizontalLayout {
+                        height: 44px;
+                        padding-left: 10px;
+                        padding-bottom: 12px;
+                        spacing: 12px;
+                        Icon { image: Icons.nanoos; tint: Theme.accent; width: 24px; height: 22px; y: 5px; }
+                        Label { text: "Flakes"; font-size: 18px; font-weight: 800; }
+                    }
+                    for n in [
+                        { id: "Look", icon: Icons.sparkles }, { id: "Colours", icon: Icons.palette }, { id: "Bar", icon: Icons.bar },
+                        { id: "Dock", icon: Icons.dock }, { id: "Windows", icon: Icons.window }, { id: "Wallpapers", icon: Icons.picture },
+                        { id: "Widgets", icon: Icons.widgets }, { id: "Apps", icon: Icons.terminal }, { id: "Share", icon: Icons.share }, { id: "Keys", icon: Icons.keyboard },
+                    ]: NavItem { icon: n.icon; text: n.id; on: root.page == n.id; clicked => { root.page = n.id; S.do("page", n.id); fs.focus(); } }
+                    Rectangle { vertical-stretch: 1; }
+                    Label { text: "Flakes " + S.version; font-size: 11px; color: Theme.subtext; horizontal-alignment: center; }
+                    Label { text: "Esc closes this window"; font-size: 11px; color: Theme.subtext.with-alpha(0.7); horizontal-alignment: center; }
+                }
+            }
+            area := Rectangle {
+                horizontal-stretch: 1;
+                clip: true;
+                if root.page == "Look": LookPage { }
+                if root.page == "Colours": ColoursPage { }
+                if root.page == "Bar": BarPage { }
+                if root.page == "Dock": DockPage { }
+                if root.page == "Windows": WindowsPage { }
+                if root.page == "Wallpapers": WallpapersPage { }
+                if root.page == "Widgets": WidgetsPage { }
+                if root.page == "Apps": AppsPage { }
+                if root.page == "Share": SharePage { }
+                if root.page == "Keys": KeysPage { }
+            }
+        }
+    }
+
+    // a short message at the bottom
+    Rectangle {
+        x: 214px + (root.width - 214px - self.width) / 2;
+        y: S.note != "" ? root.height - 60px : root.height + 10px;
+        width: note.preferred-width + 40px;
+        height: 40px;
+        border-radius: 20px;
+        background: Theme.accent;
+        animate y { duration: Theme.med; easing: ease-out; }
+        note := Label { text: S.note; color: Theme.on-accent; font-weight: 600; horizontal-alignment: center; }
+    }
+}

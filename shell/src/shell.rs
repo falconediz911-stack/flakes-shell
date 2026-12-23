@@ -144,6 +144,8 @@ pub struct App {
     hypr_timer: Timer,
     dock_timer: Timer,
     dock_hovered: Cell<bool>,
+    /// The gap around the bar: the same as around the windows.
+    margin: Cell<i32>,
 }
 
 fn overlay_spec(ns: &str, kb: KeyboardInteractivity) -> Spec {
@@ -154,6 +156,15 @@ fn overlay_spec(ns: &str, kb: KeyboardInteractivity) -> Spec {
 fn close_later<C: ComponentHandle + 'static>(c: &C) {
     let w = c.as_weak();
     Timer::single_shot(Duration::from_millis(300), move || if let Some(c) = w.upgrade() { let _ = c.hide(); });
+}
+
+/// How far a big dynamic island reaches out of the bar.
+const ISLAND_REACH: i32 = 130;
+const ISLAND_REACH_SIDE: i32 = 400;
+
+fn bar_margin(cfg: &Config) -> i32 {
+    if cfg.bar.style == "full" { return 0; }
+    if cfg.windows.manage { cfg.windows.gaps_out } else { hypr::gaps_out().unwrap_or(10) }.clamp(0, 60)
 }
 
 fn focused_output() -> Option<String> { hypr::focused_monitor().map(|m| m.name) }
@@ -211,6 +222,7 @@ impl App {
             hypr_timer: Timer::default(),
             dock_timer: Timer::default(),
             dock_hovered: Cell::new(false),
+            margin: Cell::new(bar_margin(&cfg)),
             cfg: RefCell::new(cfg),
         });
         Ok(a)
@@ -246,14 +258,20 @@ impl App {
         for d in self.desks.borrow_mut().drain(..) { let _ = d.hide(); }
         self.themers.borrow_mut().clear();
         let cfg = self.cfg.borrow().clone();
-        let floating = cfg.bar.style != "full";
-        let bottom = cfg.bar.position == "bottom";
-        let h = cfg.bar.height + if floating { 10 } else { 0 };
+        self.margin.set(bar_margin(&cfg));
+        let (w, h, zone) = self.bar_size(&cfg);
         for o in fw::outputs() {
-            let anchor = if bottom { Anchor::BOTTOM } else { Anchor::TOP } | Anchor::LEFT | Anchor::RIGHT;
-            if let Ok(bar) = fw::layer(Spec::new("flakes-bar").anchor(anchor).height(h).exclusive(h as i32).output(Some(o.name.clone())), Bar::new) {
-                bar.set_floating(floating);
-                bar.set_at_bottom(bottom);
+            let anchor = match cfg.bar.position.as_str() {
+                "bottom" => Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+                "left" => Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM,
+                "right" => Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM,
+                _ => Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+            };
+            if let Ok(bar) = fw::layer(Spec::new("flakes-bar").anchor(anchor).size(w, h).exclusive(zone).output(Some(o.name.clone())), Bar::new) {
+                self.look_bar(&bar);
+                self.bar_input(&bar, false);
+                let bw = bar.as_weak();
+                bar.on_island_big(move |big| if let (Some(a), Some(b)) = (app(), bw.upgrade()) { a.bar_input(&b, big) });
                 self.wire_bar(&bar);
                 self.add_themed(&bar);
                 let _ = bar.show();
@@ -275,6 +293,8 @@ impl App {
         self.apply_look();
         self.apply_widget_cfg();
         self.place_dock();
+        let [top, right, ..] = self.insets();
+        fw::set_margin(self.popups.window(), [(top + self.margin.get() - 6).max(0), (right + self.margin.get() - 10).max(0), 0, 0]);
         self.refresh_hypr();
         // the new windows get everything the old ones had
         self.fill_sysinfo();
@@ -292,6 +312,91 @@ impl App {
             for d in a.desks.borrow().iter() { d.set_shown(true); }
             a.dock.set_shown(true);
         });
+    }
+
+    /// The bar surface (0 = the whole edge) and the space it keeps free.
+    fn bar_size(&self, cfg: &Config) -> (u32, u32, i32) {
+        let zone = cfg.bar.thick() + self.margin.get();
+        let dynamic = cfg.bar.style == "dynamic";
+        if cfg.bar.vertical() { ((zone + if dynamic { ISLAND_REACH_SIDE } else { 0 }) as u32, 0, zone) }
+        else { (0, (zone + if dynamic { ISLAND_REACH } else { 0 }) as u32, zone) }
+    }
+
+    fn look_bar(&self, bar: &Bar) {
+        let cfg = self.cfg.borrow();
+        let l = bar.global::<crate::BarLook>();
+        l.set_style(s(&cfg.bar.style));
+        l.set_edge(s(&cfg.bar.position));
+        l.set_thickness(cfg.bar.thick() as f32);
+        l.set_margin(self.margin.get() as f32);
+        l.set_show_title(cfg.bar.title);
+        l.set_show_date(cfg.bar.date);
+        l.set_show_media(cfg.bar.media);
+        l.set_show_tray(cfg.bar.tray);
+        l.set_numbers(cfg.bar.numbers);
+    }
+
+    /// Only the bar takes the mouse, plus the island while it is big: its
+    /// surface reaches over the windows.
+    fn bar_input(&self, bar: &Bar, big: bool) {
+        let cfg = self.cfg.borrow();
+        if cfg.bar.style != "dynamic" { fw::set_input_region(bar.window(), None); return; }
+        let (sw, sh, zone) = self.bar_size(&cfg);
+        const LONG: i32 = 32000;
+        let strip = match cfg.bar.position.as_str() {
+            "bottom" => (0, sh as i32 - zone, LONG, zone),
+            "left" => (0, 0, zone, LONG),
+            "right" => (sw as i32 - zone, 0, zone, LONG),
+            _ => (0, 0, LONG, zone),
+        };
+        let mut rects = vec![strip];
+        if big {
+            let size = bar.window().size().to_logical(bar.window().scale_factor());
+            let (w, h) = (size.width as i32, size.height as i32);
+            rects.push(if cfg.bar.vertical() { (0, h / 2 - 60, w, 120) } else { (w / 2 - 195, 0, 390, h) });
+        }
+        fw::set_input_region(bar.window(), Some(rects));
+    }
+
+    /// What the bar keeps free at the top, right, bottom and left.
+    fn insets(&self) -> [i32; 4] {
+        let cfg = self.cfg.borrow();
+        let z = cfg.bar.thick() + self.margin.get();
+        match cfg.bar.position.as_str() { "right" => [0, z, 0, 0], "bottom" => [0, 0, z, 0], "left" => [0, 0, 0, z], _ => [z, 0, 0, 0] }
+    }
+
+    /// The changed bar settings on the bars that are already there (another
+    /// edge needs new ones).
+    fn update_bars(&self) {
+        let cfg = self.cfg.borrow().clone();
+        self.margin.set(bar_margin(&cfg));
+        let (w, h, zone) = self.bar_size(&cfg);
+        for b in self.bars.borrow().iter() {
+            self.look_bar(b);
+            fw::set_layer_size(b.window(), w, h);
+            fw::set_exclusive_zone(b.window(), zone);
+            self.bar_input(b, false);
+        }
+        let [top, right, ..] = self.insets();
+        fw::set_margin(self.popups.window(), [(top + self.margin.get() - 6).max(0), (right + self.margin.get() - 10).max(0), 0, 0]);
+        self.place_dock();
+        self.refresh_hypr();
+        self.tick_clock();
+    }
+
+    /// Gaps, borders and corners of the windows, if Flakes looks after them.
+    fn apply_windows(&self) {
+        let cfg = self.cfg.borrow();
+        let w = &cfg.windows;
+        if !w.manage { return; }
+        let p = theme::target(&cfg);
+        let col = if w.accent_border {
+            let c = |x: theme::Rgb| format!("\"rgba({}ee)\"", x.to_hex().trim_start_matches('#'));
+            format!(", col = {{ active_border = {{ colors = {{ {}, {} }}, angle = 45 }}, inactive_border = \"rgba({}aa)\" }}", c(p.accent), c(p.accent2), p.surface2.to_hex().trim_start_matches('#'))
+        } else { String::new() };
+        let round = if w.round { format!(", decoration = {{ rounding = {} }}", cfg.look.radius.round().clamp(0.0, 40.0) as i32) } else { String::new() };
+        hypr::eval(&format!("hl.config({{ general = {{ gaps_out = {}, gaps_in = {}, border_size = {}{col} }}{round} }})",
+            w.gaps_out.clamp(0, 60), w.gaps_in.clamp(0, 40), w.border.clamp(0, 12)));
     }
 
     fn apply_widget_cfg(&self) {
@@ -323,7 +428,7 @@ impl App {
         d.on_control(|| command("control"));
         d.on_power(|| command("power"));
         d.on_wallpapers(|| command("wallpapers"));
-        d.on_media_toggle(|| std::thread::spawn(|| sys::media("play-pause")).join().map(|_| ()).unwrap_or(()));
+        d.on_media(|c| { let c = c.to_string(); std::thread::spawn(move || sys::media(&c)); });
         d.on_volume_scroll(|dir| command(if dir > 0 { "volume up" } else { "volume down" }));
         d.on_volume_clicked(|| command("volume mute"));
         let w = bar.as_weak();
@@ -440,9 +545,7 @@ impl App {
     fn place_dock(&self) {
         let cfg = self.cfg.borrow().clone();
         if cfg.dock.mode == "off" { let _ = self.dock.hide(); return; }
-        let bottom_bar = cfg.bar.position == "bottom";
-        let bar_h = cfg.bar.height as i32 + if cfg.bar.style != "full" { 10 } else { 0 };
-        fw::set_margin(self.dock.window(), [0, 0, if bottom_bar { bar_h } else { 0 }, 0]);
+        fw::set_margin(self.dock.window(), [0, 0, self.insets()[2], 0]);
         let size = cfg.dock.icon_size.clamp(32, 96) as i32;
         fw::set_exclusive_zone(self.dock.window(), if cfg.dock.mode == "always" { size + 32 } else { 0 });
         let _ = self.dock.show();
@@ -619,7 +722,14 @@ impl App {
         let (icon, image) = self.notif_image(&n);
         let critical = n.urgency >= 2;
         let timeout = match n.timeout_ms { t if t > 0 => Some(Duration::from_millis(t as u64)), 0 => None, _ => if critical { None } else { Some(Duration::from_secs(6)) } };
-        let popup = !self.dnd.get() || critical;
+        let mut popup = !self.dnd.get() || critical;
+        // short ones fit in the dynamic island; ones with buttons need the popup
+        if popup && !critical && !n.actions.iter().any(|(k, _)| k != "default") {
+            let has_icon = icon.size().width > 0;
+            let ic = if has_icon { icon.clone() } else { self.osd.global::<crate::Icons>().get_bell() };
+            let body = n.body.replace('\n', " ");
+            popup = !self.flash_island("note", 4000, |d| { d.set_flash_icon(ic.clone()); d.set_flash_tinted(!has_icon); d.set_flash_text(s(&n.summary)); d.set_flash_body(s(&body)); });
+        }
         let st = NotifState { at: Instant::now(), expires: timeout.map(|t| Instant::now() + t), popup, icon, image, n };
         {
             let mut v = self.notifs.borrow_mut();
@@ -717,9 +827,11 @@ impl App {
         if self.control.get_open() { self.close_control(); return; }
         fw::set_output(self.control.window(), focused_output());
         let h = hypr::focused_monitor().map(|m| m.logical().1).unwrap_or(1080.0);
-        let bar_h = self.cfg.borrow().bar.height as f64 + 14.0;
-        self.control.set_panel_height((h - bar_h - 20.0) as f32);
-        fw::set_margin(self.control.window(), [if self.cfg.borrow().bar.position == "bottom" { 0 } else { bar_h as i32 }, 0, if self.cfg.borrow().bar.position == "bottom" { bar_h as i32 } else { 0 }, 0]);
+        // the panel is 10 px from its surface's edges: line it up with the bar
+        let [top, right, bottom, _] = self.insets();
+        let gap = (self.margin.get().max(6) - 10).max(-6);
+        self.control.set_panel_height((h - (top + bottom) as f64 - 20.0) as f32);
+        fw::set_margin(self.control.window(), [if top > 0 { top + gap } else { 0 }, if right > 0 { right + gap } else { gap }, bottom, 0]);
         self.control.set_page(s("main"));
         let _ = self.control.show();
         self.control.set_open(true);
@@ -873,7 +985,15 @@ impl App {
         *self.media_art.borrow_mut() = art.clone();
         let art_img = art.and_then(|p| Image::load_from_path(&p).ok());
         let title = if m.artist.is_empty() { m.title.clone() } else { format!("{} · {}", m.title, m.artist) };
-        self.each_bar(|d| { d.set_playing(m.playing); d.set_media_title(s(&title)); });
+        self.each_bar(|d| {
+            d.set_playing(m.playing);
+            d.set_has_media(m.has);
+            d.set_media_title(s(&title));
+            d.set_media_name(s(&m.title));
+            d.set_media_artist(s(&m.artist));
+            d.set_has_art(art_img.is_some());
+            if let Some(i) = &art_img { d.set_media_art(i.clone()); }
+        });
         let c = self.control.global::<ControlData>();
         c.set_has_media(m.has);
         c.set_playing(m.playing);
@@ -905,7 +1025,12 @@ impl App {
     fn tick_clock(&self) {
         let time = strftime("%H:%M");
         let date = strftime("%a %-d %b");
-        self.each_bar(|d| { d.set_clock(s(&time)); d.set_date(s(&date)); });
+        let h24 = self.cfg.borrow().bar.clock24;
+        let hh = if h24 { strftime("%H") } else { strftime("%I") };
+        let minute = strftime("%M");
+        let clock = if h24 { time.clone() } else { strftime("%-I:%M %p") };
+        self.each_bar(|d| { d.set_clock(s(&clock)); d.set_hour(s(&hh)); d.set_minute(s(&minute)); d.set_date(s(&date)); });
+        let time = if h24 { time } else { strftime("%-I:%M") };
         let secs = strftime("%S");
         let long = strftime("%A, %-d %B");
         let name = self.control.global::<ControlData>().get_user();
@@ -950,7 +1075,24 @@ impl App {
 
     // -------------------------------------------------------- OSD
 
+    /// Shows something in the dynamic island for a moment; false if the bar
+    /// has none.
+    fn flash_island(&self, kind: &str, ms: u64, set: impl Fn(&BarData<'_>)) -> bool {
+        if self.cfg.borrow().bar.style != "dynamic" || self.rice.get() { return false; }
+        let out = focused_output();
+        let mut done = false;
+        for b in self.bars.borrow().iter() {
+            let d = b.global::<BarData>();
+            if out.is_none() || fw::window_output(b.window()) == out { set(&d); d.set_flash(s(kind)); done = true; } else { d.set_flash(s("")); }
+        }
+        if done {
+            self.osd_timer.start(TimerMode::SingleShot, Duration::from_millis(ms), || if let Some(a) = app() { a.each_bar(|d| d.set_flash(s(""))) });
+        }
+        done
+    }
+
     fn show_osd(&self, icon: Image, value: f32, label: String) {
+        if self.flash_island("level", 1500, |d| { d.set_flash_icon(icon.clone()); d.set_flash_value(value); d.set_flash_text(s(&label)); }) { return; }
         fw::set_output(self.osd.window(), focused_output());
         self.osd.set_osd_icon(icon);
         self.osd.set_value(value);
@@ -1049,8 +1191,7 @@ impl App {
 
     fn tray_click(&self, key: &str, x: f32, y: f32, menu: bool, output: Option<String>) {
         let Some(it) = self.tray_items.borrow().iter().find(|i| i.key == key).cloned() else { return };
-        let bar_h = self.cfg.borrow().bar.height as f32 + 14.0;
-        let bottom = self.cfg.borrow().bar.position == "bottom";
+        let [top, right, bottom, left] = self.insets().map(|v| if v > 0 { v as f32 + 6.0 } else { 0.0 });
         bg(move || {
             let activated = !menu && tray::activate(&it, x as i32, y as i32);
             let entries = if activated { vec![] } else { tray::menu(&it) };
@@ -1061,9 +1202,11 @@ impl App {
             a.traymenu.set_entries(model(list));
             a.traymenu.set_menu_title(s(&it.title));
             fw::set_output(a.traymenu.window(), output.clone());
-            let h = hypr::monitors().into_iter().find(|m| Some(&m.name) == output.as_ref()).map(|m| m.logical().1 as f32).unwrap_or(1080.0);
-            a.traymenu.set_px(x + 16.0);
-            a.traymenu.set_py(if bottom { (h - bar_h - 20.0 - entries.len() as f32 * 34.0).max(10.0) } else { bar_h });
+            let h = hypr::monitors().into_iter().find(|m| Some(&m.name) == output.as_ref()).map(|m| m.logical()).unwrap_or((1920.0, 1080.0));
+            let (w, h) = (h.0 as f32, h.1 as f32);
+            // the menu is 280 px wide and px is its middle
+            a.traymenu.set_px(if left > 0.0 { left + 140.0 } else if right > 0.0 { w - right - 140.0 } else { x + 16.0 });
+            a.traymenu.set_py(if bottom > 0.0 { (h - bottom - 46.0 - entries.len() as f32 * 34.0).max(10.0) } else if top > 0.0 { top } else { y });
             *a.tray_open.borrow_mut() = Some(it);
             *a.tray_entries.borrow_mut() = entries;
             let _ = a.traymenu.show();
@@ -1180,6 +1323,7 @@ impl App {
             self.colors_mtime.set(m);
             let target = theme::target(&self.cfg.borrow());
             self.fader.fade_to(target);
+            self.apply_windows();
         }
     }
 
@@ -1244,7 +1388,15 @@ impl App {
         let old = self.cfg.borrow().clone();
         let new = Config::load();
         *self.cfg.borrow_mut() = new.clone();
-        if old.bar != new.bar { self.build_outputs(); } else { self.apply_look(); self.apply_widget_cfg(); }
+        self.apply_look();
+        self.apply_widget_cfg();
+        if old.windows != new.windows || old.look != new.look {
+            // back to your own Hyprland settings
+            if old.windows.manage && !new.windows.manage { hypr::request("reload"); }
+            self.apply_windows();
+        }
+        if old.bar.position != new.bar.position { self.build_outputs(); }
+        else if old.bar != new.bar || old.windows != new.windows { self.update_bars(); }
         if old.dock != new.dock { self.place_dock(); self.refresh_hypr(); }
         self.fader.fade_to(theme::target(&new));
         if old.wallpaper.current != new.wallpaper.current && !new.wallpaper.current.is_empty() { wall::set(&new.wallpaper.current); }
@@ -1401,6 +1553,7 @@ pub fn run() -> Result<(), String> {
     let wa = Rc::downgrade(&a);
     a.fader.add(move |p| if let Some(a) = wa.upgrade() { a.each_theme(&|t| set_palette(&t, p)) });
 
+    a.apply_windows();
     a.build_outputs();
     a.wire_dock();
     a.wire_notifs();
@@ -1459,6 +1612,11 @@ pub fn run() -> Result<(), String> {
             }
             if ev == "workspace" || ev == "workspacev2" {
                 if let Ok(id) = data.split(',').next().unwrap_or("").parse::<i64>() { a.urgent.borrow_mut().remove(&id); }
+            }
+            if ev == "configreloaded" {
+                // a reload brings Hyprland's own settings back
+                a.apply_windows();
+                if bar_margin(&a.cfg.borrow()) != a.margin.get() { a.update_bars(); }
             }
             if let Some(a) = app() { a.hypr_dirty(); }
         });

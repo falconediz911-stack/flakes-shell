@@ -44,12 +44,46 @@ impl Default for Look {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct BarCfg {
+    /// "top", "bottom", "left" or "right"
     pub position: String,
+    /// "full", "floating", "islands", "pills" or "dynamic"
     pub style: String,
+    /// how thick the bar is (its width on the left and right)
     pub height: u32,
+    pub title: bool,
+    pub date: bool,
+    pub media: bool,
+    pub tray: bool,
+    /// workspace numbers instead of dots
+    pub numbers: bool,
+    pub clock24: bool,
 }
 impl Default for BarCfg {
-    fn default() -> Self { BarCfg { position: "top".into(), style: "floating".into(), height: 44 } }
+    fn default() -> Self { BarCfg { position: "top".into(), style: "floating".into(), height: 44, title: true, date: true, media: true, tray: true, numbers: false, clock24: true } }
+}
+
+impl BarCfg {
+    pub fn vertical(&self) -> bool { self.position == "left" || self.position == "right" }
+    /// The bar's thickness, within what its contents need.
+    pub fn thick(&self) -> i32 { self.height.clamp(34, 72) as i32 }
+}
+
+/// How Flakes styles Hyprland's windows (only when `manage` is on; otherwise
+/// your own Hyprland settings stay as they are).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct WindowsCfg {
+    pub manage: bool,
+    pub gaps_out: i32,
+    pub gaps_in: i32,
+    pub border: i32,
+    /// the active window's border in the accent colours
+    pub accent_border: bool,
+    /// window corners as round as the panels
+    pub round: bool,
+}
+impl Default for WindowsCfg {
+    fn default() -> Self { WindowsCfg { manage: false, gaps_out: 10, gaps_in: 5, border: 2, accent_border: true, round: true } }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -117,6 +151,7 @@ pub struct Config {
     pub look: Look,
     pub bar: BarCfg,
     pub dock: DockCfg,
+    pub windows: WindowsCfg,
     pub widgets: WidgetsCfg,
     pub wallpaper: WallCfg,
     pub apps: AppsCfg,
@@ -176,9 +211,9 @@ pub fn builtin_presets() -> Vec<Preset> {
     };
     let aurora = Preset {
         name: "Aurora".into(),
-        description: "Bottom bar, green and violet lights, slow and dreamy".into(),
+        description: "Islands at the bottom, green and violet lights".into(),
         look: Look { colors: "preset".into(), base: "#061317".into(), accent: "#5eead4".into(), accent2: "#c084fc".into(), glass: 0.62, radius: 22.0, slow: 1.4, ..Default::default() },
-        bar: BarCfg { position: "bottom".into(), ..Default::default() },
+        bar: BarCfg { position: "bottom".into(), style: "islands".into(), ..Default::default() },
         dock: DockCfg { mode: "autohide".into(), ..Default::default() },
         wallpaper: "live:aurora".into(),
         ..Default::default()
@@ -187,10 +222,26 @@ pub fn builtin_presets() -> Vec<Preset> {
         name: "Sunset".into(),
         description: "Warm mountain evening".into(),
         look: Look { colors: "preset".into(), base: "#170c12".into(), accent: "#ffb26b".into(), accent2: "#ff6b9a".into(), glass: 0.66, radius: 18.0, ..Default::default() },
+        bar: BarCfg { style: "pills".into(), ..Default::default() },
         wallpaper: "live:sunset".into(),
         ..Default::default()
     };
-    vec![frost, midnight, minimal, aurora, sunset]
+    let island = Preset {
+        name: "Island".into(),
+        description: "Black dynamic island that grows with your music".into(),
+        look: Look { glass: 0.6, radius: 20.0, ..Default::default() },
+        bar: BarCfg { style: "dynamic".into(), height: 42, title: false, ..Default::default() },
+        ..Default::default()
+    };
+    let glacier = Preset {
+        name: "Glacier".into(),
+        description: "A slim bar on the left, cold blue ice".into(),
+        look: Look { colors: "preset".into(), base: "#081420".into(), accent: "#67e8f9".into(), accent2: "#60a5fa".into(), glass: 0.6, radius: 14.0, ..Default::default() },
+        bar: BarCfg { position: "left".into(), height: 48, ..Default::default() },
+        wallpaper: "live:glacier".into(),
+        ..Default::default()
+    };
+    vec![frost, midnight, minimal, aurora, sunset, island, glacier]
 }
 
 pub fn user_presets() -> Vec<Preset> {
@@ -224,7 +275,8 @@ impl Config {
     pub fn apply_preset(&mut self, p: &Preset) {
         self.preset = p.name.clone();
         self.look = p.look.clone();
-        self.bar = p.bar.clone();
+        // the clock format is a habit, not a look
+        self.bar = BarCfg { clock24: self.bar.clock24, ..p.bar.clone() };
         let pinned = self.dock.pinned.clone();
         self.dock = p.dock.clone();
         self.dock.pinned = pinned;
@@ -277,5 +329,6 @@ mod tests {
         assert_eq!(c.bar.position, "bottom");
         assert_eq!(c.bar.height, 44);
         assert_eq!(c.dock.mode, "autohide");
+        assert!(c.bar.title && c.bar.clock24 && !c.windows.manage);
     }
 }
