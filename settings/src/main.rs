@@ -19,6 +19,16 @@ mod wall;
 #[path = "../../shell/src/hypr.rs"]
 #[allow(dead_code)]
 mod hypr;
+#[path = "../../shell/src/digits.rs"]
+#[allow(dead_code)]
+mod digits;
+#[path = "../../shell/src/weather.rs"]
+#[allow(dead_code)]
+mod weather;
+#[path = "../../shell/src/desk.rs"]
+#[allow(dead_code)]
+mod desk;
+mod cursor;
 
 use config::{Config, Preset};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -56,6 +66,48 @@ const FONTS: &[&str] = &[
     "Quicksand", "Outfit", "Lexend", "Comfortaa", "Geist", "Space Grotesk", "JetBrains Mono", "Fira Code", "Maple Mono", "Cascadia Code",
 ];
 
+const WIDGETS: &[(&str, &str, &str)] = &[
+    ("clock", "Clock", "Big, stretched, stacked, thin, analog"), ("date", "Date", "Text, tile or calendar"),
+    ("weather", "Weather", "Now and the next days"), ("location", "Location", "Your place, its time and sun"),
+    ("card", "System card", "OS, CPU, GPU and memory"), ("media", "Now playing", "Cover and visualizer"), ("search", "Search bar", "Opens the launcher"),
+];
+
+/// Everything the search field finds: title, page, more words.
+const INDEX: &[(&str, &str, &str)] = &[
+    ("Presets", "Look", "theme rice frost midnight minimal aurora sunset island glacier"), ("Glass", "Look", "transparent opacity blur panels"), ("Panel corners", "Look", "round radius"),
+    ("Animation speed", "Look", "slow fast dreamy snappy"), ("Font", "Look", "text typeface letters"), ("Save this look", "Look", "preset own"),
+    ("Accent colour", "Colours", "color picker hex highlight"), ("Second accent", "Colours", "color gradient"), ("Panel colour", "Colours", "color background base dark"),
+    ("Follow the wallpaper", "Colours", "color automatic"), ("Colour schemes", "Colours", "color ice ocean forest ember mono"),
+    ("Bar style", "Bar", "full floating islands pills dynamic island"), ("Bar position", "Bar", "top bottom left right side vertical"), ("Bar thickness", "Bar", "height width size"),
+    ("Window title", "Bar", "app name"), ("24-hour clock", "Bar", "time am pm 12"), ("Workspace numbers", "Bar", "dots"), ("Tray icons", "Bar", "background apps"), ("Music in the bar", "Bar", "visualizer media"),
+    ("Weather in the bar", "Bar", "temperature"), ("Search field in the bar", "Bar", "launcher"),
+    ("Dock behaviour", "Dock", "hide autohide always off"), ("Dock icon size", "Dock", "big small"), ("Pinned apps", "Dock", "pin unpin favourites order"),
+    ("Window corners", "Windows", "round roundness radius"), ("Corner smoothness", "Windows", "squircle rounding power"), ("Window gaps", "Windows", "space margin"),
+    ("Window border", "Windows", "outline accent"), ("Blur", "Windows", "effects glass"), ("Shadows", "Windows", "effects"), ("Window animations", "Windows", "bouncy smooth snappy off"),
+    ("Background windows", "Windows", "inactive opacity transparent dim"), ("Layout", "Windows", "tiling dwindle master scrolling"),
+    ("Cursor theme", "Cursor", "mouse pointer arrow"), ("Cursor size", "Cursor", "mouse pointer big small"),
+    ("Wallpaper", "Wallpapers", "background picture video live"), ("Pause when covered", "Wallpapers", "battery video performance"), ("Wallpaper folders", "Wallpapers", "directory pictures"),
+    ("Clock widget", "Widgets", "stretched tall analog stacked time seconds greeting"), ("Date and calendar", "Widgets", "month day"), ("Weather widget", "Widgets", "forecast rain temperature"),
+    ("Location", "Widgets", "place town city sunrise sunset fahrenheit celsius"), ("System card", "Widgets", "cpu gpu memory"), ("Now playing", "Widgets", "music media"), ("Desktop search bar", "Widgets", "launcher"),
+    ("Arrange widgets", "Widgets", "move drag resize"),
+    ("Terminal", "Apps", "kitty ghostty default"), ("File manager", "Apps", "dolphin files default"), ("Browser", "Apps", "firefox chrome default"),
+    ("Share your rice", "Share", "export backup file"), ("Import a rice", "Share", "friend file"), ("Keybinds", "Keys", "shortcuts keyboard super"),
+];
+
+/// Titles first, then the other words; every typed word has to be there.
+fn search(q: &str) -> Vec<(&'static str, &'static str)> {
+    let q = q.to_lowercase();
+    let words: Vec<&str> = q.split_whitespace().collect();
+    if words.is_empty() { return vec![]; }
+    let mut v: Vec<(usize, &(&str, &str, &str))> = INDEX.iter().filter_map(|e| {
+        let (title, all) = (e.0.to_lowercase(), format!("{} {} {}", e.0, e.1, e.2).to_lowercase());
+        if !words.iter().all(|w| all.contains(w)) { return None; }
+        Some((if title.starts_with(words[0]) { 0 } else if words.iter().all(|w| title.contains(w)) { 1 } else { 2 }, e))
+    }).collect();
+    v.sort_by_key(|x| x.0);
+    v.into_iter().take(9).map(|x| (x.1.0, x.1.1)).collect()
+}
+
 /// Groups of keys; a space splits the caps.
 const KEYS: &[(&str, &[(&str, &str)])] = &[
     ("Apps", &[
@@ -92,12 +144,19 @@ struct App {
     walls: Rc<VecModel<WallItem>>,
     wall_gen: Cell<u64>,
     colors: Cell<Option<Palette>>,
-    /// Hyprland's own gap, while Flakes leaves the windows alone
-    gap: Cell<i32>,
+    /// Hyprland's own window settings, while Flakes leaves them alone
+    own: RefCell<config::WindowsCfg>,
     apps: RefCell<Vec<apps::App>>,
     icons: RefCell<Option<apps::Icons>>,
     query: RefCell<String>,
     fonts: RefCell<Vec<String>>,
+    items: Rc<VecModel<WidgetItem>>,
+    weather: RefCell<Option<weather::Weather>>,
+    places: RefCell<Vec<weather::Place>>,
+    place_gen: Cell<u64>,
+    place_timer: Timer,
+    cursors: RefCell<Vec<(String, Vec<Image>)>>,
+    user: RefCell<String>,
 }
 
 thread_local! { static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) }; }
@@ -115,10 +174,11 @@ impl App {
         let mut c = self.cfg.borrow_mut();
         if *c == *self.disk.borrow() { return; }
         // the shell saves where the widgets are: keep that
-        let now = Config::load();
-        c.widgets.clock_pos = now.widgets.clock_pos;
-        c.widgets.card_pos = now.widgets.card_pos;
-        c.widgets.media_pos = now.widgets.media_pos;
+        let now = Config::try_load().unwrap_or_else(|_| self.disk.borrow().clone());
+        for w in &now.widgets.items {
+            let old = self.disk.borrow().widgets.get(&w.kind);
+            if (old.x, old.y, old.size) != (w.x, w.y, w.size) { c.widgets.edit(&w.kind, |x| (x.x, x.y, x.size) = (w.x, w.y, w.size)); }
+        }
         c.save();
         *self.disk.borrow_mut() = c.clone();
         flakes(&["msg", "reload"]);
@@ -127,13 +187,13 @@ impl App {
     /// Changes made elsewhere (the carousel, `flakes preset`, an editor).
     fn poll(self: &Rc<Self>) {
         if self.save_timer.running() { return; }
-        let now = Config::load();
+        let Ok(now) = Config::try_load() else { return };
         let w = wall::current(&now);
         let p = theme::wallpaper_palette();
-        let gap = hypr::gaps_out().unwrap_or(10);
-        if now == *self.disk.borrow() && w == *self.wall.borrow() && p == self.colors.get() && gap == self.gap.get() { return; }
+        let own = if now.windows.manage { self.own.borrow().clone() } else { own_windows() };
+        if now == *self.disk.borrow() && w == *self.wall.borrow() && p == self.colors.get() && own == *self.own.borrow() { return; }
         self.colors.set(p);
-        self.gap.set(gap);
+        *self.own.borrow_mut() = own;
         *self.disk.borrow_mut() = now.clone();
         *self.cfg.borrow_mut() = now;
         self.show_wall(w);
@@ -145,22 +205,22 @@ impl App {
         self.note_timer.start(TimerMode::SingleShot, Duration::from_millis(2600), || if let Some(a) = app() { a.ui.global::<S>().set_note(s("")) });
     }
 
+    /// How the windows look now, whoever decides it.
+    fn windows(&self, c: &Config) -> config::WindowsCfg { if c.windows.manage { c.windows.clone() } else { self.own.borrow().clone() } }
+
     fn look(&self, c: &Config) -> Look {
         let p = theme::target(c);
-        let w = &c.windows;
+        let w = self.windows(c);
         Look {
             base: p.base.color(), surface: p.surface.color(), text: p.text.color(), accent: p.accent.color(), accent2: p.accent2.color(),
             glass: c.look.glass, radius: c.look.radius,
             style: s(&c.bar.style), edge: s(&c.bar.position), thickness: c.bar.thick() as f32,
             title: c.bar.title, date: c.bar.date, media: c.bar.media, tray: c.bar.tray, numbers: c.bar.numbers,
             dock: s(&c.dock.mode), dock_size: c.dock.icon_size as f32,
-            gaps_out: if w.manage { w.gaps_out } else { self.gap.get() } as f32,
-            gaps_in: if w.manage { w.gaps_in as f32 } else { 4.0 },
-            border: if w.manage { w.border as f32 } else { 2.0 },
-            round: if w.manage && w.round { c.look.radius } else { 10.0 },
-            border_from: if w.manage && !w.accent_border { hex("#33ccff") } else { p.accent.color() },
-            border_to: if w.manage && !w.accent_border { hex("#00ff99") } else { p.accent2.color() },
-            clock: c.widgets.clock, card: c.widgets.card, music: c.widgets.media,
+            gaps_out: w.gaps_out as f32, gaps_in: w.gaps_in as f32, border: w.border as f32,
+            round: if w.round { c.look.radius } else { w.rounding as f32 },
+            border_from: if !w.accent_border { hex("#33ccff") } else { p.accent.color() },
+            border_to: if !w.accent_border { hex("#00ff99") } else { p.accent2.color() },
         }
     }
 
@@ -193,8 +253,6 @@ impl App {
         g.set_hex(s(match g.get_which() { 0 => p.accent, 1 => p.accent2, _ => p.base }.to_hex()));
         g.set_clock24(c.bar.clock24);
         g.set_manage(c.windows.manage);
-        g.set_accent_border(c.windows.accent_border);
-        g.set_round_windows(c.windows.round);
         g.set_pause(c.wallpaper.pause_when_covered);
         g.set_terminal(s(&c.apps.terminal));
         g.set_files(s(&c.apps.files));
@@ -211,6 +269,32 @@ impl App {
         }).collect()));
         g.set_dirs(model(c.wallpaper.dirs.iter().map(s).collect()));
         g.set_more_dirs(model(folders().into_iter().filter(|d| !c.wallpaper.dirs.contains(d)).map(s).collect()));
+
+        self.refresh_widgets(&c);
+        let opts = |list: &[(&str, &str)], cur: &str| model(list.iter().map(|(i, n)| Choice { id: s(i), name: s(n), on: *i == cur }).collect());
+        g.set_bar_search(c.bar.search);
+        g.set_bar_weather(c.bar.weather);
+        let w = self.windows(&c);
+        let round = if w.round { c.look.radius } else { w.rounding as f32 };
+        g.set_rounding(round);
+        g.set_smooth(w.smooth);
+        g.set_corner(s(digits::corner(round * 2.0, w.smooth)));
+        g.set_opacity(w.opacity);
+        g.set_accent_border(w.accent_border);
+        g.set_round_windows(w.round);
+        g.set_blur(w.blur as f32);
+        g.set_shadow(w.shadow);
+        g.set_anims(opts(&[("smooth", "Smooth"), ("bouncy", "Bouncy"), ("snappy", "Snappy"), ("off", "Off"), ("", "Your own")], &w.anim));
+        g.set_layouts(opts(&[("dwindle", "Spiral"), ("master", "One big"), ("scrolling", "Scrolling")], &w.layout));
+        g.set_cursor_own(!c.cursor.theme.is_empty());
+        g.set_cursor_size(c.cursor.size as f32);
+        let mut cur: Vec<CursorItem> = vec![];
+        for (id, img) in self.cursors.borrow().iter() {
+            if cur.is_empty() { cur.push(CursorItem { id: s(""), name: s("Leave it alone"), on: c.cursor.theme.is_empty(), ..Default::default() }); }
+            let get = |i: usize| img.get(i).cloned().unwrap_or_default();
+            cur.push(CursorItem { id: s(id), name: s(id.replace(['-', '_'], " ")), on: *id == c.cursor.theme, seen: img.iter().any(|i| i.size().width > 0), arrow: get(0), hand: get(1), beam: get(2), busy: get(3) });
+        }
+        g.set_cursors(model(cur));
 
         // presets: each drawn in its own look
         let builtin = config::builtin_presets();
@@ -240,6 +324,70 @@ impl App {
             g.set_pinned(model(pinned));
             g.set_found(model(found));
         }
+    }
+
+    /// The widgets page: the list, and the options of the picked one.
+    fn refresh_widgets(&self, c: &Config) {
+        let g = self.ui.global::<S>();
+        desk::sync(&self.items, desk::items(&c.widgets));
+        g.set_widgets(model(WIDGETS.iter().map(|(k, n, d)| WidgetRow { kind: s(k), name: s(n), desc: s(d), on: c.widgets.get(k).on }).collect()));
+        let kind = g.get_pick().to_string();
+        let w = c.widgets.get(&kind);
+        let opts = |list: &[(&str, &str)], cur: &str| model(list.iter().map(|(i, n)| Choice { id: s(i), name: s(n), on: *i == cur }).collect());
+        g.set_pick_name(s(WIDGETS.iter().find(|x| x.0 == kind).map(|x| x.1).unwrap_or("")));
+        g.set_pick_on(w.on);
+        g.set_style(s(w.style()));
+        g.set_styles(opts(config::STYLES.iter().find(|x| x.0 == kind).map(|x| x.1).unwrap_or(&[]), w.style()));
+        g.set_backs(opts(&[("none", "None"), ("glass", "Glass"), ("solid", "Solid")], &w.back));
+        g.set_inks(opts(&[("", "Automatic"), ("accent", "Accent"), ("accent2", "Second accent")], &w.color));
+        g.set_size(w.size);
+        g.set_stretch(w.stretch);
+        g.set_seconds(w.seconds);
+        g.set_date(w.date);
+        g.set_greeting(w.greeting);
+        g.set_place(s(&c.weather.place));
+        g.set_region(s(&c.weather.region));
+        g.set_fahrenheit(c.weather.fahrenheit);
+        let d = self.ui.global::<DeskData>();
+        desk::set_time(&d, c, &self.user.borrow());
+        desk::set_weather(&d, c, self.weather.borrow().as_ref());
+    }
+
+    /// The forecast for the preview: the shell's last one, or a new one.
+    fn load_weather(self: &Rc<Self>) {
+        let c = self.cfg.borrow().weather.clone();
+        *self.weather.borrow_mut() = weather::cached(&c);
+        if c.place.is_empty() || self.weather.borrow().as_ref().is_some_and(weather::fresh) { return; }
+        std::thread::spawn(move || {
+            let w = weather::fetch(&c);
+            let _ = slint::invoke_from_event_loop(move || if let (Some(a), Some(w)) = (app(), w) {
+                if w.key == weather::key(&a.cfg.borrow().weather) { *a.weather.borrow_mut() = Some(w); }
+                a.refresh();
+            });
+        });
+    }
+
+    fn find_place(self: &Rc<Self>, q: String) {
+        let g = self.ui.global::<S>();
+        let gen = self.place_gen.get() + 1;
+        self.place_gen.set(gen);
+        if q.trim().len() < 2 { self.place_timer.stop(); g.set_places(model(vec![])); g.set_place_note(s("")); return; }
+        g.set_place_note(s("Searching..."));
+        // once the typing stops
+        self.place_timer.start(TimerMode::SingleShot, Duration::from_millis(450), move || {
+            let q = q.clone();
+            std::thread::spawn(move || {
+                let v = weather::search(&q);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(a) = app() else { return };
+                    if a.place_gen.get() != gen { return; }
+                    let g = a.ui.global::<S>();
+                    g.set_place_note(s(if v.is_empty() { "No place with that name (or no internet)." } else { "" }));
+                    g.set_places(model(v.iter().map(|p| PlaceItem { name: s(&p.name), region: s(&p.region) }).collect()));
+                    *a.places.borrow_mut() = v;
+                });
+            });
+        });
     }
 
     /// The current wallpaper, for the previews.
@@ -297,6 +445,28 @@ impl App {
 
     fn act(self: &Rc<Self>, what: &str, arg: &str) {
         match what {
+            "pick-widget" => self.refresh_widgets(&self.cfg.borrow().clone()),
+            "search" => self.ui.global::<S>().set_results(model(search(arg).into_iter().map(|(t, p)| FoundItem { title: s(t), page: s(p) }).collect())),
+            "find-place" => self.find_place(arg.into()),
+            "place" => {
+                let p = arg.parse::<usize>().ok().and_then(|i| self.places.borrow().get(i).cloned());
+                if let Some(p) = p {
+                    self.set(|c| { c.weather.place = p.name; c.weather.region = p.region; c.weather.lat = p.lat; c.weather.lon = p.lon; });
+                    self.ui.global::<S>().set_places(model(vec![]));
+                    self.load_weather();
+                    self.refresh();
+                }
+            }
+            "no-place" => {
+                self.set(|c| c.weather = config::WeatherCfg { fahrenheit: c.weather.fahrenheit, ..Default::default() });
+                let _ = std::fs::remove_file(config::cache_dir().join("weather.json"));
+                self.load_weather();
+                self.refresh();
+            }
+            "w-swatch" => if let Some(h) = arg.parse::<usize>().ok().and_then(|i| SWATCHES.get(i)) {
+                let k = self.ui.global::<S>().get_pick().to_string();
+                self.set(|c| c.widgets.edit(&k, |w| w.color = h.to_string()));
+            },
             "page" => { if arg == "Wallpapers" { self.load_walls(); } if arg == "Share" { self.fill_rices(); } }
             "preset" => if let Some(p) = config::find_preset(arg) {
                 self.set(|c| c.apply_preset(&p));
@@ -378,12 +548,17 @@ impl App {
         let g = self.ui.global::<S>();
         g.on_flag(|k, v| if let Some(a) = app() {
             let k = k.to_string();
-            a.set(|c| match k.as_str() {
+            let pick = a.ui.global::<S>().get_pick().to_string();
+            if let Some(kind) = k.strip_prefix("widget:") { a.set(|c| c.widgets.edit(kind, |w| w.on = v)); return; }
+            if k == "fahrenheit" { a.set(|c| c.weather.fahrenheit = v); a.load_weather(); a.refresh(); return; }
+            const OF_WINDOWS: &[&str] = &["accent-border", "round-windows", "shadow"];
+            a.set(|c| { if OF_WINDOWS.contains(&k.as_str()) { c.windows.take_over(hypr::option); } match k.as_str() {
+                "bar-search" => c.bar.search = v, "bar-weather" => c.bar.weather = v, "shadow" => c.windows.shadow = v,
+                "w-seconds" => c.widgets.edit(&pick, |w| w.seconds = v), "w-date" => c.widgets.edit(&pick, |w| w.date = v), "w-greeting" => c.widgets.edit(&pick, |w| w.greeting = v),
                 "title" => c.bar.title = v, "date" => c.bar.date = v, "media" => c.bar.media = v, "tray" => c.bar.tray = v,
                 "numbers" => c.bar.numbers = v, "clock24" => c.bar.clock24 = v,
-                "manage" => c.windows.manage = v, "accent-border" => c.windows.accent_border = v, "round-windows" => c.windows.round = v,
+                "manage" => if v { c.windows.take_over(hypr::option) } else { c.windows.manage = false }, "accent-border" => c.windows.accent_border = v, "round-windows" => { if !v && c.windows.round { c.windows.rounding = c.look.radius.round() as i32; } c.windows.round = v }
                 "pause" => c.wallpaper.pause_when_covered = v,
-                "w-clock" => c.widgets.clock = v, "w-card" => c.widgets.card = v, "w-media" => c.widgets.media = v,
                 "from-wall" => if v {
                     c.look.colors = "wallpaper".into();
                     (c.look.accent, c.look.accent2, c.look.base) = Default::default();
@@ -394,19 +569,29 @@ impl App {
                     (c.look.accent, c.look.accent2, c.look.base) = (p.accent.to_hex(), p.accent2.to_hex(), p.base.to_hex());
                 },
                 _ => {}
-            });
+            } });
         });
         g.on_number(|k, v| if let Some(a) = app() {
-            a.set(|c| match k.as_str() {
+            let pick = a.ui.global::<S>().get_pick().to_string();
+            const OF_WINDOWS: &[&str] = &["rounding", "smooth", "opacity", "blur", "gaps-out", "gaps-in", "border"];
+            a.set(|c| { if OF_WINDOWS.contains(&k.as_str()) { c.windows.take_over(hypr::option); } match k.as_str() {
+                // your own roundness: no longer the panels'
+                "rounding" => { c.windows.round = false; c.windows.rounding = v as i32 }
+                "smooth" => c.windows.smooth = (v * 10.0).round() / 10.0, "opacity" => c.windows.opacity = (v * 100.0).round() / 100.0, "blur" => c.windows.blur = v as i32,
+                "cursor-size" => c.cursor.size = v as u32,
+                "w-size" => c.widgets.edit(&pick, |w| w.size = (v * 20.0).round() / 20.0), "w-stretch" => c.widgets.edit(&pick, |w| w.stretch = (v * 10.0).round() / 10.0),
                 "glass" => c.look.glass = (v * 100.0).round() / 100.0, "radius" => c.look.radius = v, "slow" => c.look.slow = (v * 10.0).round() / 10.0,
                 "thickness" => c.bar.height = v as u32, "dock-size" => c.dock.icon_size = v as u32,
                 "gaps-out" => c.windows.gaps_out = v as i32, "gaps-in" => c.windows.gaps_in = v as i32, "border" => c.windows.border = v as i32,
                 _ => {}
-            });
+            } });
         });
         g.on_text(|k, v| if let Some(a) = app() {
             let v = v.to_string();
+            let pick = a.ui.global::<S>().get_pick().to_string();
             a.set(|c| match k.as_str() {
+                "w-style" => c.widgets.edit(&pick, |w| w.style = v), "w-back" => c.widgets.edit(&pick, |w| w.back = v), "w-ink" => c.widgets.edit(&pick, |w| w.color = v),
+                "cursor" => c.cursor.theme = v, "anim" => { c.windows.take_over(hypr::option); c.windows.anim = v } "layout" => { c.windows.take_over(hypr::option); c.windows.layout = v }
                 "style" => c.bar.style = v, "edge" => c.bar.position = v, "dock" => c.dock.mode = v,
                 // an empty command would leave the key dead
                 "terminal" if !v.trim().is_empty() => c.apps.terminal = v,
@@ -416,10 +601,17 @@ impl App {
             });
         });
         g.on_shade(|c| if let Some(a) = app() { a.set_shade(format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue())) });
+        g.on_moved(|k, x, y, size| if let Some(a) = app() { let k = k.to_string(); a.set(|c| c.widgets.edit(&k, |w| (w.x, w.y, w.size) = (x, y, size))) });
         g.on_do(|w, x| if let Some(a) = app() { a.act(&w, &x) });
         self.ui.on_leave(|| { if let Some(a) = app() { a.save_now(); } let _ = slint::quit_event_loop(); });
         self.ui.window().on_close_requested(|| { if let Some(a) = app() { a.save_now(); } let _ = slint::quit_event_loop(); slint::CloseRequestResponse::HideWindow });
     }
+}
+
+fn own_windows() -> config::WindowsCfg {
+    let mut w = config::WindowsCfg::default();
+    w.take_over(hypr::option);
+    w
 }
 
 fn kind_of(path: &str) -> wall::Kind {
@@ -488,6 +680,11 @@ fn rice_files() -> Vec<PathBuf> {
 fn caps(k: &str) -> ModelRc<SharedString> { model(k.split(' ').map(s).collect()) }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // the GPU draws it (the widget preview is scaled, which only that can do);
+    // without one the plain renderer still shows everything else
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        let _ = slint::BackendSelector::new().backend_name("winit".into()).renderer_name("femtovg".into()).select();
+    }
     let _ = slint::set_xdg_app_id("org.nanoos.FlakesSettings");
     let ui = Settings::new()?;
     let cfg = Config::load();
@@ -495,7 +692,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let a = Rc::new(App {
         ui, disk: RefCell::new(cfg.clone()), save_timer: Timer::default(), note_timer: Timer::default(),
         wall: RefCell::new(String::new()), thumbs: RefCell::new(HashMap::new()), walls: walls.clone(), wall_gen: Cell::new(0),
-        colors: Cell::new(theme::wallpaper_palette()), gap: Cell::new(hypr::gaps_out().unwrap_or(10)),
+        colors: Cell::new(theme::wallpaper_palette()), own: RefCell::new(own_windows()),
+        items: Rc::new(VecModel::from(desk::items(&cfg.widgets))), weather: RefCell::new(None), places: RefCell::new(vec![]), place_gen: Cell::new(0), place_timer: Timer::default(),
+        cursors: RefCell::new(vec![]), user: RefCell::new(String::new()),
         apps: RefCell::new(vec![]), icons: RefCell::new(None), query: RefCell::new(String::new()), fonts: RefCell::new(vec![]),
         cfg: RefCell::new(cfg),
     });
@@ -506,13 +705,43 @@ fn main() -> Result<(), slint::PlatformError> {
     g.set_swatches(model(SWATCHES.iter().map(|h| hex(h)).collect()));
     g.set_base_swatches(model(BASES.iter().map(|h| hex(h)).collect()));
     g.set_keys(model(KEYS.iter().map(|(t, ks)| KeyGroup { title: s(t), keys: model(ks.iter().map(|(k, w)| KeyItem { keys: caps(k), what: s(w) }).collect()) }).collect()));
+    g.set_items(ModelRc::from(a.items.clone()));
+    if let Some(m) = hypr::focused_monitor() { g.set_real_width(m.logical().0 as f32); }
+    let d = a.ui.global::<DeskData>();
+    // something to look at in the music widget
+    d.set_has_media(true);
+    d.set_media_title(s("Your music"));
+    d.set_media_artist(s("Plays here"));
+    d.set_viz(model(vec![0.2, 0.45, 0.7, 0.9, 0.6, 0.35, 0.5, 0.8, 0.95, 0.7, 0.4, 0.3, 0.55, 0.65, 0.4, 0.2]));
+    d.set_cpu(0.18); d.set_ram(0.42); d.set_gpu(0.27); d.set_cpu_temp(48);
+    d.set_cpu_history(model((0..40).map(|i| 0.25 + 0.2 * (i as f32 * 0.55).sin().abs() + 0.15 * (i as f32 * 0.21).cos().abs()).collect()));
     a.wire();
+    a.load_weather();
     let cur = wall::current(&a.cfg.borrow());
     a.show_wall(if cur.is_empty() { "live:snow".into() } else { cur });
     a.refresh();
     // the live wallpapers go with the presets
     load_thumbs(wall::list(&a.cfg.borrow(), 3), |a, _| { a.refresh(); true });
     // the slow parts once the window is there
+    std::thread::spawn(|| {
+        let (info, up, mem) = (sys::info(), sys::uptime(), sys::Stats::new().sample().2);
+        let _ = slint::invoke_from_event_loop(move || if let Some(a) = app() {
+            let d = a.ui.global::<DeskData>();
+            d.set_os(s(&info.os)); d.set_kernel(s(&info.kernel)); d.set_cpu_name(s(&info.cpu)); d.set_gpu_name(s(&info.gpu)); d.set_uptime(s(up));
+            d.set_memory(s(&mem));
+            *a.user.borrow_mut() = info.user.split(' ').next().unwrap_or("").into();
+            a.refresh();
+        });
+        let pk = sys::packages();
+        let _ = slint::invoke_from_event_loop(move || if let Some(a) = app() { a.ui.global::<DeskData>().set_packages(s(pk)); });
+    });
+    std::thread::spawn(|| {
+        let v = cursor::themes();
+        let _ = slint::invoke_from_event_loop(move || if let Some(a) = app() {
+            *a.cursors.borrow_mut() = v.into_iter().map(|t| (t.id, t.shapes.into_iter().map(|p| p.map(Image::from_rgba8_premultiplied).unwrap_or_default()).collect())).collect();
+            a.refresh();
+        });
+    });
     std::thread::spawn(|| {
         let (fonts, apps) = (installed_fonts(), apps::all());
         let _ = slint::invoke_from_event_loop(move || if let Some(a) = app() {
@@ -531,11 +760,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let tick = Timer::default();
     let clock = |a: &Rc<App>| {
         let g = a.ui.global::<S>();
-        let now = Command::new("date").arg("+%H:%M|%a %-d %b").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-        if let Some((t, d)) = now.split_once('|') { g.set_time(s(t)); g.set_day(s(d)); }
+        g.set_time(s(sys::strftime("%H:%M")));
+        g.set_day(s(sys::strftime("%a %-d %b")));
+        if a.ui.get_page() == "Widgets" { desk::set_time(&a.ui.global::<DeskData>(), &a.cfg.borrow(), &a.user.borrow()); }
     };
     clock(&a);
-    tick.start(TimerMode::Repeated, Duration::from_millis(1500), || if let Some(a) = app() { a.poll() });
+    tick.start(TimerMode::Repeated, Duration::from_millis(1000), move || if let Some(a) = app() { clock(&a); a.poll() });
     a.ui.show()?;
     slint::run_event_loop()?;
     a.save_now();
@@ -549,6 +779,17 @@ mod tests {
     fn schemes_and_swatches_are_colours() {
         for (n, a, b, c) in SCHEMES { for h in [a, b, c] { assert_eq!(Rgb::hex(h).unwrap().to_hex(), *h, "{n}"); } }
         for h in SWATCHES.iter().chain(BASES) { assert_eq!(Rgb::hex(h).unwrap().to_hex(), *h); }
+    }
+    #[test]
+    fn finds_settings() {
+        assert_eq!(search("cursor")[0].1, "Cursor");
+        assert_eq!(search("smooth corner")[0], ("Corner smoothness", "Windows"));
+        assert!(search("stretched").iter().any(|r| r.1 == "Widgets"));
+        assert!(search("  ").is_empty() && search("zzzz").is_empty());
+        // every entry leads to a page that is there
+        let ui = include_str!("../ui/settings.slint");
+        for e in INDEX { assert!(ui.contains(&format!("root.page == \"{}\"", e.1)), "{}", e.1); }
+        for w in WIDGETS { assert!(config::STYLES.iter().any(|s| s.0 == w.0)); }
     }
     #[test]
     fn names() {

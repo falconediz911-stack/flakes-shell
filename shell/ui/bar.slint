@@ -323,12 +323,14 @@ component HBar inherits Rectangle {
         x: parent.width - self.width - root.inset;
         glass: BarLook.groups;
         gap: BarLook.each ? 6px : 4px;
-        if BarLook.show-media && BarData.playing && BarLook.style != "dynamic": HGroup {
+        if BarLook.show-media && BarData.playing && BarLook.style != "dynamic" && root.width > 1000px: HGroup {
             glass: BarLook.each;
             pad: BarLook.each ? 14px : 8px;
             Visualizer { width: 78px; }
             media-ta := TouchArea {
-                width: min(media-label.preferred-width, 200px);
+                // the clock is in the middle: no room for it on a small screen
+                visible: root.width > 1500px;
+                width: root.width > 1500px ? min(media-label.preferred-width, min(240px, root.width * 0.1)) : 0px;
                 clicked => { BarData.media("play-pause"); }
                 media-label := Label { text: BarData.media-title; color: Theme.subtext; font-size: 12px; }
             }

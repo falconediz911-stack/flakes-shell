@@ -48,6 +48,13 @@ pub fn eval(lua: &str) {
     let _ = request(&format!("eval {lua}"));
 }
 
+/// A setting as Hyprland has it now, whatever its type ("true", "9", "2.5",
+/// "dwindle", "5 5 5 5").
+pub fn option(name: &str) -> Option<String> {
+    let v: serde_json::Value = json(&format!("getoption {name}"))?;
+    v.as_object()?.iter().find(|(k, _)| !["option", "set"].contains(&k.as_str())).map(|(_, v)| v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))
+}
+
 /// The gap Hyprland leaves between the windows and the screen edge.
 pub fn gaps_out() -> Option<i32> {
     #[derive(Deserialize)]

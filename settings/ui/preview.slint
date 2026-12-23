@@ -1,5 +1,6 @@
 // Small drawings of the desktop with the chosen look.
 import { Theme, Icons, Icon, Label } from "../../shell/ui/theme.slint";
+import { Placed, WidgetItem } from "../../shell/ui/widgets.slint";
 
 export struct Look {
     base: color, surface: color, text: color, accent: color, accent2: color,
@@ -10,7 +11,6 @@ export struct Look {
     dock: string, dock-size: float,
     // the windows
     gaps-out: float, gaps-in: float, border: float, round: float, border-from: color, border-to: color,
-    clock: bool, card: bool, music: bool,
 }
 
 // A piece of the bar, placed along it (so one drawing works on every side).
@@ -155,7 +155,14 @@ export component MiniDesk inherits Rectangle {
     in property <string> day: "Mon 1 Jan";
     // the drawn screen is this many pixels wide
     in property <float> screen: 1500;
-    property <float> k: self.width / 1px / screen;
+    // the widgets scene: the real widgets, on a screen this wide
+    in-out property <[WidgetItem]> items;
+    in property <float> real-width: 1920;
+    in property <bool> arrange;
+    in property <string> picked;
+    callback pick(string);
+    callback moved(string, float, float, float);
+    property <float> k: self.width / 1px / (scene == "widgets" ? real-width : screen);
     property <length> m: look.style == "full" ? 0px : max(look.gaps-out, 2) * k * 1px;
     property <length> t: look.thickness * k * 1px;
     property <length> go: look.gaps-out * k * 1px;
@@ -221,33 +228,19 @@ export component MiniDesk inherits Rectangle {
     }
     if scene == "panel": MiniWindow { look: root.look; k: root.k; active: true; x: root.ax; y: root.ay; width: root.aw * 0.6; height: root.ah; }
 
-    if scene == "widgets" && look.clock: VerticalLayout {
-        x: root.width * 0.06;
-        y: root.height * 0.16;
-        width: self.preferred-width;
-        height: self.preferred-height;
-        Text { text: root.time; font-family: Theme.font; font-size: 120px * root.k; font-weight: 800; color: root.look.text; }
-        Text { text: root.day; font-family: Theme.font; font-size: 34px * root.k; color: root.look.accent; }
-    }
-    if scene == "widgets" && look.card: Rectangle {
-        x: root.width * 0.72;
-        y: root.height * 0.16;
-        width: root.width * 0.23;
-        height: root.height * 0.46;
-        border-radius: root.look.radius * root.k * 1px;
-        background: root.look.base.with-alpha(root.look.glass);
-        for i in 5: Rectangle { x: parent.width * 0.1; y: parent.height * (0.1 + i * 0.1); width: parent.width * (i == 0 ? 0.5 : 0.75); height: parent.height * 0.045; border-radius: self.height / 2; background: i == 0 ? root.look.accent : root.look.text.with-alpha(0.3); }
-        for i in 3: Rectangle { x: parent.width * (0.1 + i * 0.29); y: parent.height * 0.68; width: parent.width * 0.21; height: self.width; border-radius: self.width / 2; border-width: 5px * root.k; border-color: i == 1 ? root.look.accent2 : root.look.accent; }
-    }
-    if scene == "widgets" && look.music: Rectangle {
-        x: root.width * 0.06;
-        y: root.height * 0.72;
-        width: root.width * 0.34;
-        height: root.height * 0.18;
-        border-radius: root.look.radius * root.k * 1px;
-        background: root.look.base.with-alpha(root.look.glass);
-        Rectangle { x: parent.height * 0.14; width: parent.height * 0.72; height: self.width; border-radius: 10px * root.k; background: @linear-gradient(135deg, root.look.accent 0%, root.look.accent2 100%); }
-        for h[i] in [0.3, 0.6, 0.45, 0.8, 0.5, 0.7, 0.35, 0.6, 0.4]: Rectangle { x: parent.height + i * parent.width * 0.06; width: parent.width * 0.03; height: parent.height * h * 0.8; border-radius: self.width / 2; background: root.look.accent; }
+    if scene == "widgets": Rectangle {
+        for it[i] in root.items: Placed {
+            item: it;
+            area-w: root.width;
+            area-h: root.height;
+            zoom: root.width / 1px / root.real-width;
+            edit: root.arrange;
+            picked: it.kind == root.picked;
+            pressed => { root.pick(it.kind); }
+            moving(x, y) => { it.x = x; it.y = y; }
+            resizing(s) => { it.size = s; }
+            dropped => { root.moved(it.kind, it.x, it.y, it.size); }
+        }
     }
 
     MiniBar {

@@ -3,6 +3,12 @@
 slint::include_modules!();
 
 mod pam;
+#[path = "../../shell/src/config.rs"]
+#[allow(dead_code)]
+mod config;
+#[path = "../../shell/src/digits.rs"]
+#[allow(dead_code)]
+mod digits;
 
 use flakes_wayland as fw;
 use slint::{ComponentHandle, Image, Timer, TimerMode};
@@ -63,6 +69,24 @@ fn snapshot(output: &str) -> Option<(u32, u32, Vec<u8>)> {
     Some((w, h, blurred.into_raw()))
 }
 
+/// The time, like the clock on the desktop (stretched if that one is).
+fn tick(s: &LockScreen, cfg: &config::Config) {
+    let t = strftime(if cfg.bar.clock24 { "%H:%M" } else { "%-I:%M" });
+    if s.get_time() != t.as_str() {
+        let w = cfg.widgets.get("clock");
+        if w.style() == "stretched" {
+            // room for the picture and the password below
+            let h = (150.0 * w.stretch.clamp(1.0, 4.0)).min(330.0);
+            let (p, width) = digits::tall(&t, h, 27.0);
+            s.set_tall(p.into());
+            s.set_tall_w(width);
+            s.set_tall_h(h);
+        }
+        s.set_time(t.into());
+    }
+    s.set_date(strftime("%A, %-d %B").into());
+}
+
 fn main() {
     if let Err(e) = fw::init() { eprintln!("flakes-lock: {e}"); std::process::exit(1); }
     let outs = fw::outputs();
@@ -78,6 +102,7 @@ fn main() {
     let name = display_name(&u);
     let av = avatar(&u);
     let (accent, base) = colors();
+    let cfg = config::Config::load();
     let screens: Rc<RefCell<Vec<LockScreen>>> = Rc::new(RefCell::new(vec![]));
     for (i, o) in outs.iter().enumerate() {
         let Ok(s) = fw::lock_surface(&o.name, LockScreen::new) else { continue };
@@ -91,8 +116,7 @@ fn main() {
         s.set_accent(accent);
         s.set_base(base);
         s.set_main(i == 0);
-        s.set_time(strftime("%H:%M").into());
-        s.set_date(strftime("%A, %-d %B").into());
+        tick(&s, &cfg);
         let _ = s.show();
         if i == 0 { s.invoke_focus_input(); }
         screens.borrow_mut().push(s);
@@ -101,7 +125,7 @@ fn main() {
     let clock = Timer::default();
     let sc = screens.clone();
     clock.start(TimerMode::Repeated, Duration::from_secs(1), move || {
-        for s in sc.borrow().iter() { s.set_time(strftime("%H:%M").into()); s.set_date(strftime("%A, %-d %B").into()); }
+        for s in sc.borrow().iter() { tick(s, &cfg); }
     });
 
     let shake = Rc::new(Timer::default());

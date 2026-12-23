@@ -99,6 +99,28 @@ pub struct WindowsCfg {
     /// "dwindle", "master" or "scrolling"
     pub layout: String,
 }
+impl WindowsCfg {
+    /// Flakes takes over the windows: the first time from the settings they
+    /// have now, so nothing jumps.
+    pub fn take_over(&mut self, now: impl Fn(&str) -> Option<String>) {
+        if !self.manage && *self == WindowsCfg::default() {
+            let num = |k: &str| now(k).and_then(|v| v.split_whitespace().next()?.parse::<f32>().ok());
+            let on = |k: &str| now(k).map(|v| v == "true" || v == "1");
+            if let Some(v) = num("general:gaps_out") { self.gaps_out = v as i32; }
+            if let Some(v) = num("general:gaps_in") { self.gaps_in = v as i32; }
+            if let Some(v) = num("general:border_size") { self.border = v as i32; }
+            if let Some(v) = num("decoration:rounding") { self.round = false; self.rounding = v as i32; }
+            if let Some(v) = num("decoration:rounding_power") { self.smooth = v; }
+            if let Some(v) = num("decoration:inactive_opacity") { self.opacity = v; }
+            if let Some(v) = num("decoration:blur:size") { self.blur = if on("decoration:blur:enabled") == Some(false) { 0 } else { v as i32 }; }
+            if let Some(v) = on("decoration:shadow:enabled") { self.shadow = v; }
+            if let Some(v) = now("general:layout") { self.layout = v; }
+            self.accent_border = false;
+            self.anim = String::new();
+        }
+        self.manage = true;
+    }
+}
 impl Default for WindowsCfg {
     fn default() -> Self { WindowsCfg { manage: false, gaps_out: 10, gaps_in: 5, border: 2, accent_border: true, round: true, rounding: 14, smooth: 2.0, opacity: 1.0, blur: 8, shadow: true, anim: "smooth".into(), layout: "dwindle".into() } }
 }
@@ -128,7 +150,8 @@ pub struct Widget {
     /// "clock", "date", "weather", "location", "card", "media" or "search"
     pub kind: String,
     pub on: bool,
-    /// the top left corner, in fractions of the screen
+    /// where, as a share of the free space: 0 = left or top, 0.5 = exactly in
+    /// the middle, 1 = right or bottom (whatever the monitor and the size)
     pub x: f32,
     pub y: f32,
     /// 1 = normal
@@ -154,13 +177,13 @@ impl Widget {
     pub fn new(kind: &str) -> Widget {
         let w = |on, x, y, back: &str| Widget { kind: kind.into(), on, x, y, back: back.into(), ..Default::default() };
         match kind {
-            "clock" => w(true, 0.04, 0.08, "none"),
-            "card" => w(true, 0.74, 0.08, "glass"),
-            "media" => w(true, 0.04, 0.72, "glass"),
-            "date" => w(false, 0.04, 0.42, "none"),
-            "weather" => w(false, 0.74, 0.62, "glass"),
-            "location" => w(false, 0.32, 0.72, "glass"),
-            _ => w(false, 0.36, 0.06, "glass"),
+            "clock" => w(true, 0.045, 0.09, "none"),
+            "card" => w(true, 0.955, 0.1, "glass"),
+            "media" => w(true, 0.045, 0.8, "glass"),
+            "date" => w(false, 0.045, 0.48, "none"),
+            "weather" => w(false, 0.955, 0.85, "glass"),
+            "location" => w(false, 0.35, 0.8, "glass"),
+            _ => w(false, 0.5, 0.075, "glass"),
         }
     }
     pub fn style(&self) -> &str {
@@ -232,8 +255,10 @@ impl From<WidgetsFile> for WidgetsCfg {
                 for w in &mut c.items { w.on = false; }
                 for i in items { if STYLES.iter().any(|s| s.0 == i.kind) { let k = i.kind.clone(); c.edit(&k, |w| *w = i); } }
             }
-            None => for (kind, on, pos) in [("clock", f.clock, f.clock_pos), ("card", f.card, f.card_pos), ("media", f.media, f.media_pos)] {
-                c.edit(kind, |w| { w.on = on; (w.x, w.y) = (pos[0], pos[1]); });
+            // those were the top left corners: the free space is what the
+            // widget (its usual size on a 2880 x 1620 screen) leaves
+            None => for (kind, on, pos, w0, h0) in [("clock", f.clock, f.clock_pos, 430.0, 230.0), ("card", f.card, f.card_pos, 380.0, 330.0), ("media", f.media, f.media_pos, 424.0, 136.0)] {
+                c.edit(kind, |w| { w.on = on; (w.x, w.y) = ((pos[0] / (1.0 - w0 / 2880.0)).clamp(0.0, 1.0), (pos[1] / (1.0 - h0 / 1620.0)).clamp(0.0, 1.0)); });
             },
         }
         c
@@ -301,16 +326,30 @@ pub fn config_path() -> PathBuf { config_dir().join("config.toml") }
 
 impl Config {
     pub fn load() -> Config {
-        std::fs::read_to_string(config_path()).ok().and_then(|s| toml::from_str(&s).ok()).unwrap_or_else(|| {
-            let mut c = Config::default();
-            c.preset = "Frost".into();
-            c
+        Config::try_load().unwrap_or_else(|e| {
+            // saving would write over your file: keep a copy
+            eprintln!("flakes: config.toml has a mistake, using the defaults (your file is kept as config.toml.broken): {e}");
+            let _ = std::fs::copy(config_path(), config_path().with_extension("toml.broken"));
+            Config { preset: "Frost".into(), ..Default::default() }
         })
+    }
+    /// The config, or what is wrong with the file. No file = the defaults.
+    pub fn try_load() -> Result<Config, String> {
+        match std::fs::read_to_string(config_path()) {
+            Ok(s) => toml::from_str(&s).map_err(|e| e.message().to_string()),
+            Err(_) => Ok(Config { preset: "Frost".into(), ..Default::default() }),
+        }
     }
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(config_dir());
         if let Ok(s) = toml::to_string_pretty(self) {
-            let _ = std::fs::write(config_path(), format!("# Flakes settings (also in Flakes Settings). Saved by Flakes.\n{s}"));
+            // whole or not at all: the shell may read it at the same moment
+            let tmp = config_path().with_extension(format!("toml.{}", std::process::id()));
+            if std::fs::write(&tmp, format!("# Flakes settings (also in Flakes Settings). Saved by Flakes.\n{s}")).is_ok() {
+                // a linked file (dotfiles) stays a link
+                let to = std::fs::canonicalize(config_path()).unwrap_or_else(|_| config_path());
+                if std::fs::rename(&tmp, &to).is_err() { let _ = std::fs::copy(&tmp, &to); let _ = std::fs::remove_file(&tmp); }
+            }
         }
     }
 }
@@ -346,7 +385,7 @@ pub fn builtin_presets() -> Vec<Preset> {
         look: Look { glass: 0.55, radius: 8.0, slow: 0.8, ..Default::default() },
         bar: BarCfg { height: 36, ..Default::default() },
         dock: DockCfg { mode: "off".into(), ..Default::default() },
-        widgets: WidgetsCfg::only(&[("clock", &|w| { w.style = "thin".into(); w.seconds = false; w.greeting = false; w.x = 0.04; w.y = 0.08; })]),
+        widgets: WidgetsCfg::only(&[("clock", &|w| { w.style = "thin".into(); w.seconds = false; w.greeting = false; })]),
         ..Default::default()
     };
     let aurora = Preset {
@@ -372,9 +411,9 @@ pub fn builtin_presets() -> Vec<Preset> {
         look: Look { glass: 0.6, radius: 20.0, ..Default::default() },
         bar: BarCfg { style: "dynamic".into(), height: 42, title: false, ..Default::default() },
         widgets: WidgetsCfg::only(&[
-            ("clock", &|w| { w.style = "stretched".into(); w.stretch = 2.4; w.seconds = false; w.greeting = false; w.x = 0.395; w.y = 0.11; }),
-            ("weather", &|w| { w.x = 0.04; w.y = 0.1; }),
-            ("media", &|w| { w.x = 0.427; w.y = 0.72; }),
+            ("clock", &|w| { w.style = "stretched".into(); w.stretch = 2.4; w.seconds = false; w.greeting = false; w.x = 0.5; w.y = 0.15; }),
+            ("weather", &|w| { w.x = 0.045; w.y = 0.13; }),
+            ("media", &|w| { w.x = 0.5; w.y = 0.8; }),
         ]),
         ..Default::default()
     };
@@ -475,10 +514,21 @@ mod tests {
         assert!(c.bar.title && c.bar.clock24 && !c.windows.manage);
     }
     #[test]
+    fn windows_start_from_what_is_there() {
+        let mut w = WindowsCfg::default();
+        w.take_over(|k| match k { "general:gaps_out" => Some("5 5 5 5".into()), "decoration:rounding" => Some("9".into()), "decoration:shadow:enabled" => Some("false".into()), _ => None });
+        assert_eq!((w.manage, w.gaps_out, w.rounding, w.round, w.shadow, w.border), (true, 5, 9, false, false, 2));
+        // later: as you left them
+        w.manage = false; w.gaps_out = 20;
+        w.take_over(|_| Some("1".into()));
+        assert_eq!((w.manage, w.gaps_out), (true, 20));
+    }
+    #[test]
     fn widgets_of_flakes_1_0_and_now() {
         let c: Config = toml::from_str("[widgets]\nclock = true\ncard = false\nmedia = true\nclock_pos = [0.2, 0.3]\n").unwrap();
         assert!(c.widgets.get("clock").on && !c.widgets.get("card").on && !c.widgets.get("weather").on);
-        assert_eq!((c.widgets.get("clock").x, c.widgets.get("clock").y), (0.2, 0.3));
+        let (x, y) = (c.widgets.get("clock").x, c.widgets.get("clock").y);
+        assert!((x - 0.235).abs() < 0.001 && (y - 0.35).abs() < 0.001, "{x} {y}");
         // saved and read again: the same
         let mut c2 = c.clone();
         c2.widgets.edit("clock", |w| { w.style = "stretched".into(); w.stretch = 3.0; });

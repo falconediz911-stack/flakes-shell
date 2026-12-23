@@ -4,6 +4,10 @@ export component LockScreen inherits Window {
     in property <bool> has-bg;
     in property <string> time;
     in property <string> date;
+    // the stretched clock (see digits.rs); empty = the plain one
+    in property <string> tall;
+    in property <float> tall-w: 400;
+    in property <float> tall-h: 300;
     in property <string> user;
     in property <image> avatar;
     in property <bool> has-avatar;
@@ -29,11 +33,26 @@ export component LockScreen inherits Window {
         Rectangle { background: @linear-gradient(180deg, root.base.with-alpha(0.35) 0%, root.base.with-alpha(0.75) 100%); }
 
         VerticalLayout {
-            y: root.height * 0.14;
+            y: root.height * (root.tall != "" ? 0.09 : 0.14);
             height: self.preferred-height;
             alignment: start;
             spacing: 4px;
-            Text { text: root.time; font-size: 150px; font-weight: 800; color: white; horizontal-alignment: center; letter-spacing: -4px; }
+            if root.tall != "": Rectangle {
+                height: root.tall-h * 1px + 22px;
+                Path {
+                    y: 0;
+                    width: root.tall-w * 1px;
+                    height: root.tall-h * 1px;
+                    viewbox-width: root.tall-w;
+                    viewbox-height: root.tall-h;
+                    commands: root.tall;
+                    stroke: @linear-gradient(180deg, #ffffffff 0%, #ffffffb8 100%);
+                    stroke-width: 27px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+            }
+            if root.tall == "": Text { text: root.time; font-size: 150px; font-weight: 800; color: white; horizontal-alignment: center; letter-spacing: -4px; }
             Text { text: root.date; font-size: 26px; color: #ffffffd0; horizontal-alignment: center; }
         }
 

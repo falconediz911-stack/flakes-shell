@@ -488,36 +488,59 @@ export component Placed inherits Rectangle {
     callback resizing(float);
     callback dropped();
     callback pressed();
-    property <float> k: w.size * zoom;
+    // a little smaller on small screens
+    property <float> k: w.size * zoom * max(0.55, min(1, area-w / 1px / zoom / 1920));
     property <length> pad: w.back == "none" ? 0px : w.kind == "search" ? 10px : 18px;
-    // never past the edge, whatever the monitor
-    x: max(0px, min(area-w - self.width * k, area-w * w.x));
-    y: max(0px, min(area-h - self.height * k, area-h * w.y));
-    width: box.preferred-width;
-    height: box.preferred-height;
-    transform-origin: { x: 0px, y: 0px };
-    transform-scale-x: k;
-    transform-scale-y: k;
-    border-radius: w.back == "none" ? 14px : w.kind == "search" ? self.height / 2 : Theme.radius + 6px;
-    background: w.back == "glass" ? Theme.panel : w.back == "solid" ? Theme.base : transparent;
-    border-width: root.edit ? 2px : w.back == "none" ? 0px : 1px;
-    border-color: root.edit ? (root.picked || drag.has-hover ? Theme.accent : Theme.accent.with-alpha(0.4)) : Theme.line;
+    // a share of the free space: never past the edge, whatever the monitor
+    property <length> free-w: max(1px, area-w - self.width);
+    property <length> free-h: max(1px, area-h - self.height);
+    x: free-w * w.x;
+    y: free-h * w.y;
+    width: box.preferred-width * k;
+    height: box.preferred-height * k;
 
-    if !edit && (w.kind == "search" || ((w.kind == "weather" || w.kind == "location") && !DeskData.has-place)): TouchArea {
-        mouse-cursor: pointer;
-        clicked => { if w.kind == "search" { DeskData.launcher(); } else { DeskData.settings(); } }
+    // drawn in its normal size, then scaled (not on the root: Slint leaves a
+    // component's root alone)
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: box.preferred-width;
+        height: box.preferred-height;
+        transform-origin: { x: 0px, y: 0px };
+        transform-scale-x: root.k;
+        transform-scale-y: root.k;
+        border-radius: w.back == "none" ? 14px : w.kind == "search" ? self.height / 2 : Theme.radius + 6px;
+        background: w.back == "glass" ? Theme.panel : w.back == "solid" ? Theme.base : transparent;
+        border-width: w.back == "none" ? 0px : 1px;
+        border-color: Theme.line;
+
+        if !edit && (w.kind == "search" || ((w.kind == "weather" || w.kind == "location") && !DeskData.has-place)): TouchArea {
+            mouse-cursor: pointer;
+            clicked => { if w.kind == "search" { DeskData.launcher(); } else { DeskData.settings(); } }
+        }
+        box := HorizontalLayout {
+            padding: root.pad;
+            padding-left: root.w.kind == "search" ? 22px : root.pad;
+            alignment: start;
+            if w.kind == "clock": Clock { w: root.w; }
+            if w.kind == "date": Date { w: root.w; }
+            if w.kind == "weather": Weather { w: root.w; }
+            if w.kind == "location": Location { w: root.w; }
+            if w.kind == "card": Card { w: root.w; }
+            if w.kind == "media": Music { w: root.w; }
+            if w.kind == "search": Search { w: root.w; }
+        }
     }
-    box := HorizontalLayout {
-        padding: root.pad;
-        padding-left: root.w.kind == "search" ? 22px : root.pad;
-        alignment: start;
-        if w.kind == "clock": Clock { w: root.w; }
-        if w.kind == "date": Date { w: root.w; }
-        if w.kind == "weather": Weather { w: root.w; }
-        if w.kind == "location": Location { w: root.w; }
-        if w.kind == "card": Card { w: root.w; }
-        if w.kind == "media": Music { w: root.w; }
-        if w.kind == "search": Search { w: root.w; }
+
+    if root.edit: Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-radius: 10px;
+        border-width: root.picked ? 2px : 1px;
+        border-color: root.picked || drag.has-hover ? Theme.accent : Theme.accent.with-alpha(0.35);
+        background: drag.has-hover ? Theme.accent.with-alpha(0.08) : transparent;
     }
     drag := TouchArea {
         enabled: root.edit;
@@ -527,11 +550,7 @@ export component Placed inherits Rectangle {
             if e.kind == PointerEventKind.down { root.pressed(); }
             if e.kind == PointerEventKind.up { root.dropped(); }
         }
-        moved => {
-            if self.pressed {
-                self.go((root.x + (self.mouse-x - self.pressed-x) * root.k), (root.y + (self.mouse-y - self.pressed-y) * root.k));
-            }
-        }
+        moved => { if self.pressed { self.go(root.x + self.mouse-x - self.pressed-x, root.y + self.mouse-y - self.pressed-y); } }
         scroll-event(e) => {
             root.resizing(max(0.4, min(3, round((root.w.size + (e.delta-y > 0 ? 0.05 : -0.05)) * 20) / 20)));
             root.dropped();
@@ -540,8 +559,8 @@ export component Placed inherits Rectangle {
         // sticks to the middle of the screen
         function go(nx: length, ny: length) {
             root.moving(
-                (abs((nx + root.width * root.k / 2 - root.area-w / 2) / 1px) < 14 * root.zoom ? (root.area-w - root.width * root.k) / 2 : max(0px, min(root.area-w - root.width * root.k, nx))) / root.area-w,
-                (abs((ny + root.height * root.k / 2 - root.area-h / 2) / 1px) < 14 * root.zoom ? (root.area-h - root.height * root.k) / 2 : max(0px, min(root.area-h - root.height * root.k, ny))) / root.area-h);
+                abs((nx - root.free-w / 2) / 1px) < 14 * max(root.zoom, 0.4) ? 0.5 : max(0, min(1, nx / root.free-w)),
+                abs((ny - root.free-h / 2) / 1px) < 14 * max(root.zoom, 0.4) ? 0.5 : max(0, min(1, ny / root.free-h)));
         }
     }
 }

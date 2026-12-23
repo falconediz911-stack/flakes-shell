@@ -1456,13 +1456,15 @@ impl App {
 
     fn reload(self: &Rc<Self>) {
         let old = self.cfg.borrow().clone();
-        let new = Config::load();
+        // a mistake in the file: stay as we are
+        let new = match Config::try_load() { Ok(c) => c, Err(e) => { eprintln!("flakes: config.toml: {e}"); self.config_mistake(&e); return; } };
         *self.cfg.borrow_mut() = new.clone();
         self.apply_look();
         self.apply_widget_cfg();
         if old.windows != new.windows || old.look != new.look {
             // back to your own Hyprland settings
-            if old.windows.manage && !new.windows.manage { hypr::request("reload"); }
+            let (o, n) = (&old.windows, &new.windows);
+            if o.manage && (!n.manage || (o.accent_border && !n.accent_border) || (o.anim != n.anim && n.anim.is_empty())) { hypr::request("reload"); }
             self.apply_windows();
         }
         if old.bar.position != new.bar.position { self.build_outputs(); }
@@ -1476,6 +1478,10 @@ impl App {
         self.tick_weather();
         self.fader.fade_to(theme::target(&new));
         if old.wallpaper.current != new.wallpaper.current && !new.wallpaper.current.is_empty() { wall::set(&new.wallpaper.current); }
+    }
+
+    fn config_mistake(self: &Rc<Self>, e: &str) {
+        self.on_notification(notify::Notification { id: u32::MAX, app: "Flakes".into(), summary: "Mistake in config.toml".into(), body: format!("Nothing was changed. {e}"), timeout_ms: 8000, ..Default::default() });
     }
 
     fn apply_preset(self: &Rc<Self>, name: &str) {

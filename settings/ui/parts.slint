@@ -66,6 +66,7 @@ export component Field inherits Rectangle {
     changed value => { if !input.has-focus { input.text = root.value; } }
     init => { input.text = root.value; }
     public function clear() { input.text = ""; }
+    public function focus-input() { input.focus(); }
     ta := TouchArea { mouse-cursor: text; clicked => { input.focus(); } }
     input := TextInput {
         x: 12px;
