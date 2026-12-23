@@ -193,6 +193,11 @@ pub fn set_anchor(window: &slint::Window, anchor: Anchor) {
     with_window(window, |w| w.update_spec(|s| s.anchor = anchor));
 }
 
+/// Moves a layer window up or down (widgets over the windows while arranging).
+pub fn set_layer(window: &slint::Window, layer: Layer) {
+    with_window(window, |w| w.update_spec(|s| s.layer = layer));
+}
+
 /// Which monitor a (hidden) layer window opens on next time it is shown.
 pub fn set_output(window: &slint::Window, output: Option<String>) {
     with_window(window, |w| {
@@ -538,6 +543,7 @@ fn apply_spec(layer: &LayerSurface, s: &Spec) {
     layer.set_exclusive_zone(s.exclusive_zone);
     layer.set_margin(s.margin[0], s.margin[1], s.margin[2], s.margin[3]);
     layer.set_keyboard_interactivity(s.keyboard);
+    layer.set_layer(s.layer);
 }
 
 impl WindowAdapter for FlakeWindow {

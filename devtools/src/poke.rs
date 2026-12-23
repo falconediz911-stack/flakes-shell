@@ -1,5 +1,5 @@
 //! flakes-poke: drive the pointer of a (nested, test) Wayland compositor.
-//!   flakes-poke OUTPUT move X Y | click [left|right] | scroll DY | tap X Y
+//!   flakes-poke OUTPUT move X Y | click [left|right] | scroll DY | tap X Y | drag X1 Y1 X2 Y2
 //! X/Y are logical pixels on OUTPUT.
 use std::time::{SystemTime, UNIX_EPOCH};
 use wayland_client::protocol::{wl_output::{self, WlOutput}, wl_pointer, wl_registry, wl_seat::WlSeat};
@@ -38,7 +38,7 @@ fn now() -> u32 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_mill
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    if a.len() < 2 { eprintln!("flakes-poke OUTPUT move X Y | click [left|right] | scroll DY | tap X Y"); std::process::exit(2); }
+    if a.len() < 2 { eprintln!("flakes-poke OUTPUT move X Y | click [left|right] | scroll DY | tap X Y | drag X1 Y1 X2 Y2"); std::process::exit(2); }
     let conn = Connection::connect_to_env().expect("wayland");
     let mut q = conn.new_event_queue();
     let qh = q.handle();
@@ -65,6 +65,14 @@ fn main() {
     match a[1].as_str() {
         "move" => mv(num(2), num(3)),
         "tap" => { mv(num(2), num(3)); conn.flush().ok(); std::thread::sleep(std::time::Duration::from_millis(60)); click(0x110) }
+        "drag" => {
+            let (x1, y1, x2, y2) = (num(2), num(3), num(4), num(5));
+            let step = |ms| { conn.flush().ok(); std::thread::sleep(std::time::Duration::from_millis(ms)); };
+            mv(x1, y1); step(80);
+            p.button(now(), 0x110, wl_pointer::ButtonState::Pressed); p.frame(); step(60);
+            for i in 1..=20 { let f = i as f64 / 20.0; mv(x1 + (x2 - x1) * f, y1 + (y2 - y1) * f); step(16); }
+            p.button(now(), 0x110, wl_pointer::ButtonState::Released); p.frame();
+        }
         "click" => click(if a.get(2).map(String::as_str) == Some("right") { 0x111 } else { 0x110 }),
         "scroll" => { p.axis(now(), wl_pointer::Axis::VerticalScroll, num(2)); p.axis_discrete(now(), wl_pointer::Axis::VerticalScroll, num(2), (num(2) / 15.0) as i32); p.frame(); }
         other => { eprintln!("unknown: {other}"); std::process::exit(2) }

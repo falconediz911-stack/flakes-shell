@@ -5,6 +5,8 @@ slint::include_modules!();
 mod apps;
 mod clip;
 mod config;
+mod desk;
+mod digits;
 mod hypr;
 mod ipc;
 mod notify;
@@ -15,6 +17,7 @@ mod theme;
 mod tray;
 mod viz;
 mod wall;
+mod weather;
 
 const HELP: &str = "flakes: the NanoOS shell for Hyprland
 

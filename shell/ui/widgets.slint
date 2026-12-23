@@ -1,0 +1,547 @@
+// The desktop widgets. The desktop shows them, and so does the preview in
+// Flakes Settings (the same ones, smaller).
+import { Theme, Icons, Icon, Label, IconButton } from "theme.slint";
+
+export struct WidgetItem {
+    kind: string, style: string, x: float, y: float, size: float,
+    // "" (automatic), "text", "accent", "accent2", or "own" with tint
+    ink: string,
+    // the main colour, and the one that goes with it
+    tint: color, tint2: color,
+    // "none", "glass" or "solid"
+    back: string,
+    seconds: bool, date: bool, greeting: bool,
+}
+export struct CalDay { text: string, today: bool }
+export struct WeatherDay { name: string, icon: int, hi: int, lo: int }
+export struct WeatherHour { time: string, icon: int, temp: int }
+
+export global DeskData {
+    in property <string> time: "00:00";
+    in property <string> hour: "00";
+    in property <string> minute: "00";
+    in property <string> seconds: "00";
+    // for the analog clock
+    in property <float> h: 0;
+    in property <float> m: 0;
+    in property <float> s: 0;
+    in property <string> date;
+    in property <string> greeting;
+    in property <string> weekday;
+    in property <string> day;
+    in property <string> month;
+    // Monday first; empty text = not in this month
+    in property <[CalDay]> calendar;
+    // the stretched clock as a drawing, 100 per digit
+    in property <string> tall;
+    in property <float> tall-w: 400;
+    in property <float> tall-h: 200;
+    in property <float> tall-s: 26;
+
+    in property <bool> has-place;
+    in property <bool> has-weather;
+    in property <string> place;
+    in property <string> region;
+    in property <string> place-time;
+    in property <string> coords;
+    in property <int> temp;
+    in property <int> feels;
+    in property <int> humidity;
+    in property <string> wind;
+    in property <string> sky;
+    in property <int> sky-icon;
+    in property <string> sunrise;
+    in property <string> sunset;
+    in property <[WeatherDay]> days;
+    in property <[WeatherHour]> hours;
+
+    in property <string> os;
+    in property <string> kernel;
+    in property <string> uptime;
+    in property <string> packages;
+    in property <string> cpu-name;
+    in property <string> gpu-name;
+    in property <string> memory;
+    in property <float> cpu: 0;
+    in property <float> ram: 0;
+    in property <float> gpu: 0;
+    in property <int> cpu-temp;
+    in property <[float]> cpu-history;
+
+    in property <bool> has-media;
+    in property <bool> playing;
+    in property <string> media-title;
+    in property <string> media-artist;
+    in property <image> media-art;
+    in property <bool> has-art;
+    in property <[float]> viz;
+    callback media(string);
+    callback launcher();
+    callback settings();
+}
+
+export component WeatherIcon inherits Icon {
+    in property <int> code;
+    image: code == 0 ? Icons.sun : code == 1 ? Icons.moon : code == 2 ? Icons.cloud-sun : code == 3 ? Icons.cloud-moon : code == 5 ? Icons.fog
+        : code == 6 ? Icons.drizzle : code == 7 ? Icons.rain : code == 8 ? Icons.snow-cloud : code == 9 ? Icons.thunder : Icons.cloud;
+}
+
+component T inherits Text {
+    color: Theme.text;
+    font-family: Theme.font;
+    font-size: 14px;
+}
+
+// ------------------------------------------------------------ clock
+
+component Hand inherits Rectangle {
+    in property <angle> turn;
+    in property <length> long;
+    in property <length> thick;
+    in property <color> shade;
+    // a line from the middle of the face
+    Path {
+        width: 240px;
+        height: 240px;
+        viewbox-width: 240;
+        viewbox-height: 240;
+        stroke: root.shade;
+        stroke-width: root.thick;
+        stroke-line-cap: round;
+        MoveTo { x: 120; y: 120; }
+        LineTo { x: 120 + root.long / 1px * sin(root.turn); y: 120 - root.long / 1px * cos(root.turn); }
+    }
+}
+
+component Clock inherits VerticalLayout {
+    in property <WidgetItem> w;
+    alignment: start;
+    if w.style == "big" || w.style == "thin": HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        T { text: DeskData.time; font-size: 132px; font-weight: w.style == "thin" ? 200 : 800; color: w.tint; letter-spacing: -4px; }
+        if w.seconds: T { text: DeskData.seconds; font-size: 34px; font-weight: 600; color: w.tint2; vertical-alignment: bottom; }
+    }
+    if w.style == "stretched": Rectangle {
+        width: DeskData.tall-w * 1px;
+        height: DeskData.tall-h * 1px + 16px;
+        Path {
+            y: 0;
+            width: 100%;
+            height: DeskData.tall-h * 1px;
+            viewbox-width: DeskData.tall-w;
+            viewbox-height: DeskData.tall-h;
+            commands: DeskData.tall;
+            stroke: @linear-gradient(180deg, w.tint 0%, w.tint.with-alpha(0.72) 100%);
+            stroke-width: DeskData.tall-s * 1px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+    }
+    if w.style == "stacked": VerticalLayout {
+        T { text: DeskData.hour; font-size: 170px; font-weight: 900; color: w.tint; letter-spacing: -6px; height: 150px; vertical-alignment: center; }
+        T { text: DeskData.minute; font-size: 170px; font-weight: 900; color: w.tint2; letter-spacing: -6px; height: 160px; vertical-alignment: center; }
+    }
+    if w.style == "analog": HorizontalLayout {
+        alignment: start;
+        Rectangle {
+            width: 240px;
+            height: 240px;
+            border-radius: 120px;
+            background: Theme.base.with-alpha(0.5);
+            border-width: 2px;
+            border-color: Theme.text.with-alpha(0.18);
+            for i in 12: Rectangle {
+                transform-rotation: i * 30deg;
+                Rectangle { y: 12px; width: mod(i, 3) == 0 ? 4px : 3px; height: mod(i, 3) == 0 ? 16px : 8px; border-radius: 2px; background: mod(i, 3) == 0 ? w.tint : w.tint.with-alpha(0.4); }
+            }
+            Hand { turn: DeskData.h * 30deg; long: 66px; thick: 8px; shade: w.tint; }
+            Hand { turn: DeskData.m * 6deg; long: 94px; thick: 6px; shade: w.tint; }
+            if w.seconds: Hand { turn: DeskData.s * 6deg; long: 100px; thick: 3px; shade: w.tint2; }
+            Rectangle { width: 14px; height: 14px; border-radius: 7px; background: w.tint2; }
+        }
+    }
+    if w.date: T { text: DeskData.date; font-size: 26px; color: w.tint.with-alpha(0.88); horizontal-alignment: w.style == "big" || w.style == "thin" || w.style == "stacked" ? left : center; }
+    if w.greeting: T { text: DeskData.greeting; font-size: 18px; color: w.tint2; horizontal-alignment: w.style == "big" || w.style == "thin" || w.style == "stacked" ? left : center; }
+}
+
+// ------------------------------------------------------------ date
+
+component Date inherits VerticalLayout {
+    in property <WidgetItem> w;
+    alignment: start;
+    if w.style == "text": T { text: DeskData.weekday; font-size: 58px; font-weight: 800; color: w.tint; letter-spacing: -1px; }
+    if w.style == "text": T { text: DeskData.day + " " + DeskData.month; font-size: 30px; color: w.tint2; }
+    if w.style == "tile": Rectangle {
+        width: 150px;
+        height: 150px;
+        VerticalLayout {
+            alignment: center;
+            T { text: DeskData.weekday; font-size: 18px; font-weight: 700; color: w.tint2; horizontal-alignment: center; }
+            T { text: DeskData.day; font-size: 84px; font-weight: 700; color: w.tint; horizontal-alignment: center; height: 88px; vertical-alignment: center; letter-spacing: -2px; }
+            T { text: DeskData.month; font-size: 15px; color: w.tint.with-alpha(0.7); horizontal-alignment: center; }
+        }
+    }
+    if w.style == "calendar": VerticalLayout {
+        width: 266px;
+        spacing: 8px;
+        HorizontalLayout {
+            T { text: DeskData.month; font-size: 20px; font-weight: 700; color: w.tint2; }
+            T { text: DeskData.weekday; font-size: 14px; color: w.tint.with-alpha(0.7); horizontal-alignment: right; vertical-alignment: center; }
+        }
+        Rectangle {
+            height: 22px + ceil(DeskData.calendar.length / 7) * 32px;
+            for d[i] in ["M", "T", "W", "T", "F", "S", "S"]: T { x: i * 38px; y: 0; width: 38px; text: d; font-size: 11px; font-weight: 700; color: w.tint.with-alpha(0.45); horizontal-alignment: center; }
+            for d[i] in DeskData.calendar: Rectangle {
+                x: mod(i, 7) * 38px + 4px;
+                y: 20px + floor(i / 7) * 32px;
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
+                background: d.today ? w.tint2 : transparent;
+                T { text: d.text; font-size: 13px; font-weight: d.today ? 800 : 500; color: d.today ? Theme.base : mod(i, 7) > 4 ? w.tint.with-alpha(0.6) : w.tint; }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------ weather and place
+
+component NoPlace inherits HorizontalLayout {
+    in property <WidgetItem> w;
+    spacing: 12px;
+    Icon { image: Icons.pin; tint: w.tint2; width: 26px; height: 26px; y: (parent.height - self.height) / 2; }
+    VerticalLayout {
+        alignment: center;
+        T { text: DeskData.has-place ? "Looking at the sky..." : "Where are you?"; font-weight: 700; color: w.tint; }
+        if !DeskData.has-place: T { text: "Pick a place in Flakes Settings"; font-size: 12px; color: w.tint.with-alpha(0.7); }
+    }
+}
+
+component Weather inherits VerticalLayout {
+    in property <WidgetItem> w;
+    alignment: start;
+    if !DeskData.has-weather: NoPlace { w: root.w; }
+    if DeskData.has-weather && w.style == "line": HorizontalLayout {
+        spacing: 10px;
+        WeatherIcon { code: DeskData.sky-icon; tint: w.tint2; width: 26px; height: 26px; y: (parent.height - self.height) / 2; }
+        T { text: DeskData.temp + "°"; font-size: 22px; font-weight: 700; color: w.tint; vertical-alignment: center; }
+        T { text: DeskData.sky + " · " + DeskData.place; font-size: 16px; color: w.tint.with-alpha(0.8); vertical-alignment: center; }
+    }
+    if DeskData.has-weather && w.style != "line": HorizontalLayout {
+        spacing: 18px;
+        WeatherIcon { code: DeskData.sky-icon; tint: w.tint2; width: 72px; height: 72px; y: (parent.height - self.height) / 2; }
+        T { text: DeskData.temp + "°"; font-size: 68px; font-weight: 700; color: w.tint; letter-spacing: -2px; vertical-alignment: center; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            T { text: DeskData.place; font-size: 18px; font-weight: 700; color: w.tint; }
+            T { text: DeskData.sky; font-size: 14px; color: w.tint.with-alpha(0.8); }
+            T { text: "Feels like " + DeskData.feels + "°"; font-size: 12px; color: w.tint.with-alpha(0.6); }
+        }
+    }
+    if DeskData.has-weather && w.style == "card": VerticalLayout {
+        padding-top: 12px;
+        spacing: 12px;
+        HorizontalLayout {
+            alignment: space-between;
+            for h[i] in DeskData.hours: VerticalLayout {
+                spacing: 4px;
+                visible: i < 7;
+                width: i < 7 ? 46px : 0px;
+                T { text: i == 0 ? "Now" : h.time; font-size: 11px; color: w.tint.with-alpha(0.6); horizontal-alignment: center; }
+                Rectangle { height: 24px; WeatherIcon { code: h.icon; tint: w.tint2; width: 22px; height: 22px; } }
+                T { text: h.temp + "°"; font-size: 13px; font-weight: 600; color: w.tint; horizontal-alignment: center; }
+            }
+        }
+        Rectangle { height: 1px; background: w.tint.with-alpha(0.14); }
+        VerticalLayout {
+            spacing: 6px;
+            for d in DeskData.days: HorizontalLayout {
+                height: 22px;
+                spacing: 12px;
+                T { text: d.name; width: 52px; font-size: 13px; font-weight: 600; color: w.tint; vertical-alignment: center; }
+                WeatherIcon { code: d.icon; tint: w.tint2; y: 2px; }
+                Rectangle { horizontal-stretch: 1; }
+                T { text: d.lo + "°"; width: 34px; font-size: 13px; color: w.tint.with-alpha(0.6); horizontal-alignment: right; vertical-alignment: center; }
+                T { text: d.hi + "°"; width: 34px; font-size: 13px; font-weight: 700; color: w.tint; horizontal-alignment: right; vertical-alignment: center; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            height: 18px;
+            Icon { image: Icons.wind; tint: w.tint2; width: 14px; height: 14px; y: 2px; }
+            T { text: DeskData.wind; font-size: 12px; color: w.tint.with-alpha(0.75); vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Icon { image: Icons.droplet; tint: w.tint2; width: 14px; height: 14px; y: 2px; }
+            T { text: DeskData.humidity + "%"; font-size: 12px; color: w.tint.with-alpha(0.75); vertical-alignment: center; }
+        }
+    }
+}
+
+component Location inherits VerticalLayout {
+    in property <WidgetItem> w;
+    alignment: start;
+    if !DeskData.has-place: NoPlace { w: root.w; }
+    if DeskData.has-place && w.style == "pill": HorizontalLayout {
+        spacing: 10px;
+        Icon { image: Icons.pin; tint: w.tint2; width: 22px; height: 22px; y: (parent.height - self.height) / 2; }
+        T { text: DeskData.place; font-size: 20px; font-weight: 700; color: w.tint; vertical-alignment: center; }
+    }
+    if DeskData.has-place && w.style == "card": VerticalLayout {
+        width: 270px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle { width: 44px; height: 44px; border-radius: 22px; background: w.tint2.with-alpha(0.2); Icon { image: Icons.pin; tint: w.tint2; width: 24px; height: 24px; } }
+            VerticalLayout {
+                alignment: center;
+                T { text: DeskData.place; font-size: 20px; font-weight: 700; color: w.tint; overflow: elide; }
+                T { text: DeskData.region; font-size: 12px; color: w.tint.with-alpha(0.65); overflow: elide; }
+            }
+        }
+        if DeskData.has-weather: HorizontalLayout {
+            T { text: "Local time"; font-size: 13px; color: w.tint.with-alpha(0.65); }
+            T { text: DeskData.place-time; font-size: 13px; font-weight: 700; color: w.tint; horizontal-alignment: right; }
+        }
+        if DeskData.has-weather: HorizontalLayout {
+            spacing: 8px;
+            Icon { image: Icons.sunrise; tint: w.tint2; }
+            T { text: DeskData.sunrise; font-size: 13px; font-weight: 600; color: w.tint; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Icon { image: Icons.sunset; tint: w.tint2; }
+            T { text: DeskData.sunset; font-size: 13px; font-weight: 600; color: w.tint; vertical-alignment: center; }
+        }
+        T { text: DeskData.coords; font-size: 11px; color: w.tint.with-alpha(0.5); }
+    }
+}
+
+// ------------------------------------------------------------ system card
+
+component Graph inherits Rectangle {
+    in property <[float]> values;
+    in property <color> stroke: Theme.accent;
+    clip: true;
+    for v[i] in root.values: Rectangle {
+        x: root.width - (root.values.length - i) * 8.5px;
+        width: 6px;
+        height: max(3px, root.height * v);
+        y: root.height - self.height;
+        border-radius: 3px;
+        background: root.stroke.with-alpha(0.35 + 0.65 * i / max(1, root.values.length));
+    }
+}
+
+component Ring inherits Rectangle {
+    in property <float> value;
+    in property <string> label;
+    in property <color> stroke: Theme.accent;
+    in property <color> ink: Theme.text;
+    width: 76px;
+    height: 96px;
+    Rectangle { y: 0; width: 72px; height: 72px; border-radius: 36px; border-width: 6px; border-color: Theme.surface2; }
+    Path {
+        y: 0;
+        width: 72px;
+        height: 72px;
+        viewbox-width: 72;
+        viewbox-height: 72;
+        stroke: root.stroke;
+        stroke-width: 6px;
+        stroke-line-cap: round;
+        MoveTo { x: 36; y: 3; }
+        ArcTo {
+            x: 36 + 33 * sin(360deg * max(0.001, min(0.999, root.value)));
+            y: 36 - 33 * cos(360deg * max(0.001, min(0.999, root.value)));
+            radius-x: 33;
+            radius-y: 33;
+            large-arc: root.value > 0.5;
+            sweep: true;
+        }
+    }
+    T { y: 26px; height: 20px; text: round(root.value * 100) + "%"; horizontal-alignment: center; vertical-alignment: center; font-weight: 700; font-size: 13px; width: 72px; color: root.ink; }
+    T { y: 76px; height: 18px; text: root.label; horizontal-alignment: center; vertical-alignment: center; color: root.ink.with-alpha(0.65); font-size: 11px; width: 76px; }
+}
+
+component Card inherits VerticalLayout {
+    in property <WidgetItem> w;
+    alignment: start;
+    spacing: 6px;
+    if w.style == "full": HorizontalLayout {
+        width: 344px;
+        spacing: 12px;
+        Icon { image: Icons.nanoos; tint: w.tint2; width: 34px; height: 30px; y: 4px; }
+        VerticalLayout {
+            T { text: DeskData.os; font-size: 16px; font-weight: 700; color: w.tint; }
+            T { text: DeskData.kernel; font-size: 12px; color: w.tint.with-alpha(0.65); overflow: elide; }
+        }
+    }
+    if w.style == "full": Rectangle { height: 4px; }
+    if w.style == "full": VerticalLayout {
+        width: 344px;
+        spacing: 6px;
+        for row in [
+            { k: "Uptime", v: DeskData.uptime }, { k: "Packages", v: DeskData.packages }, { k: "CPU", v: DeskData.cpu-name },
+            { k: "GPU", v: DeskData.gpu-name }, { k: "Memory", v: DeskData.memory },
+        ]: HorizontalLayout {
+            spacing: 10px;
+            T { text: row.k; color: w.tint2; width: 78px; font-weight: 600; font-size: 13px; }
+            T { text: row.v; font-size: 13px; color: w.tint; overflow: elide; }
+        }
+    }
+    if w.style == "full": Rectangle { height: 6px; }
+    HorizontalLayout {
+        width: w.style == "full" ? 344px : 280px;
+        alignment: space-around;
+        Ring { value: DeskData.cpu; label: "CPU " + DeskData.cpu-temp + "°"; stroke: w.tint2; ink: w.tint; }
+        Ring { value: DeskData.ram; label: "Memory"; stroke: Theme.accent2; ink: w.tint; }
+        Ring { value: DeskData.gpu; label: "GPU"; stroke: Theme.good; ink: w.tint; }
+    }
+    if w.style == "full": Graph { width: 344px; height: 46px; values: DeskData.cpu-history; stroke: w.tint2; }
+}
+
+// ------------------------------------------------------------ music
+
+component Cover inherits Rectangle {
+    border-radius: 16px;
+    background: Theme.surface2;
+    clip: true;
+    if DeskData.has-art: Image { source: DeskData.media-art; width: 100%; height: 100%; image-fit: cover; }
+    if !DeskData.has-art: Icon { image: Icons.music; width: 40px; height: 40px; tint: Theme.accent; }
+}
+
+component Bars inherits Rectangle {
+    in property <WidgetItem> w;
+    for v[i] in DeskData.viz: Rectangle {
+        x: i * parent.width / DeskData.viz.length;
+        width: parent.width / DeskData.viz.length * 0.62;
+        height: max(3px, root.height * v);
+        border-radius: self.width / 2;
+        background: w.tint2;
+    }
+}
+
+component Buttons inherits HorizontalLayout {
+    alignment: start;
+    spacing: 4px;
+    IconButton { icon: Icons.prev; size: 14px; clicked => { DeskData.media("previous"); } }
+    IconButton { icon: DeskData.playing ? Icons.pause : Icons.play; active: true; clicked => { DeskData.media("play-pause"); } }
+    IconButton { icon: Icons.next; size: 14px; clicked => { DeskData.media("next"); } }
+}
+
+component Music inherits VerticalLayout {
+    in property <WidgetItem> w;
+    alignment: start;
+    if w.style == "wide": HorizontalLayout {
+        width: 388px;
+        spacing: 16px;
+        Cover { width: 100px; height: 100px; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            T { text: DeskData.media-title; font-size: 16px; font-weight: 700; color: w.tint; overflow: elide; }
+            T { text: DeskData.media-artist; font-size: 13px; color: w.tint.with-alpha(0.65); overflow: elide; }
+            HorizontalLayout {
+                spacing: 12px;
+                Buttons { }
+                Bars { w: root.w; height: 28px; horizontal-stretch: 1; }
+            }
+        }
+    }
+    if w.style == "cover": VerticalLayout {
+        width: 260px;
+        spacing: 8px;
+        Cover { height: 260px; }
+        T { text: DeskData.media-title; font-size: 17px; font-weight: 700; color: w.tint; overflow: elide; }
+        T { text: DeskData.media-artist; font-size: 13px; color: w.tint.with-alpha(0.65); overflow: elide; }
+        HorizontalLayout { spacing: 12px; Buttons { } Bars { w: root.w; height: 28px; horizontal-stretch: 1; } }
+    }
+}
+
+component Search inherits HorizontalLayout {
+    in property <WidgetItem> w;
+    width: 520px;
+    height: 34px;
+    spacing: 14px;
+    Icon { image: Icons.search; tint: w.tint2; width: 20px; height: 20px; y: 7px; }
+    T { text: "Search apps, sums and commands"; font-size: 16px; color: w.tint.with-alpha(0.7); vertical-alignment: center; horizontal-stretch: 1; }
+}
+
+// ------------------------------------------------------------ one widget in its place
+
+export component Placed inherits Rectangle {
+    in property <WidgetItem> item;
+    property <color> ink: item.ink == "own" ? item.tint : item.ink == "accent" ? Theme.accent : item.ink == "accent2" ? Theme.accent2 : Theme.text;
+    property <color> ink2: item.ink == "own" ? item.tint.mix(Theme.text, 0.55) : item.ink == "accent" ? Theme.accent2 : Theme.accent;
+    // the colours follow the theme while it fades
+    property <WidgetItem> w: {
+        kind: item.kind, style: item.style, x: item.x, y: item.y, size: item.size, ink: item.ink, tint: ink, tint2: ink2,
+        back: item.back, seconds: item.seconds, date: item.date, greeting: item.greeting,
+    };
+    // the desktop's size and how small it is drawn (the preview)
+    in property <length> area-w;
+    in property <length> area-h;
+    in property <float> zoom: 1;
+    in property <bool> edit;
+    in property <bool> picked;
+    callback moving(float, float);
+    callback resizing(float);
+    callback dropped();
+    callback pressed();
+    property <float> k: w.size * zoom;
+    property <length> pad: w.back == "none" ? 0px : w.kind == "search" ? 10px : 18px;
+    // never past the edge, whatever the monitor
+    x: max(0px, min(area-w - self.width * k, area-w * w.x));
+    y: max(0px, min(area-h - self.height * k, area-h * w.y));
+    width: box.preferred-width;
+    height: box.preferred-height;
+    transform-origin: { x: 0px, y: 0px };
+    transform-scale-x: k;
+    transform-scale-y: k;
+    border-radius: w.back == "none" ? 14px : w.kind == "search" ? self.height / 2 : Theme.radius + 6px;
+    background: w.back == "glass" ? Theme.panel : w.back == "solid" ? Theme.base : transparent;
+    border-width: root.edit ? 2px : w.back == "none" ? 0px : 1px;
+    border-color: root.edit ? (root.picked || drag.has-hover ? Theme.accent : Theme.accent.with-alpha(0.4)) : Theme.line;
+
+    if !edit && (w.kind == "search" || ((w.kind == "weather" || w.kind == "location") && !DeskData.has-place)): TouchArea {
+        mouse-cursor: pointer;
+        clicked => { if w.kind == "search" { DeskData.launcher(); } else { DeskData.settings(); } }
+    }
+    box := HorizontalLayout {
+        padding: root.pad;
+        padding-left: root.w.kind == "search" ? 22px : root.pad;
+        alignment: start;
+        if w.kind == "clock": Clock { w: root.w; }
+        if w.kind == "date": Date { w: root.w; }
+        if w.kind == "weather": Weather { w: root.w; }
+        if w.kind == "location": Location { w: root.w; }
+        if w.kind == "card": Card { w: root.w; }
+        if w.kind == "media": Music { w: root.w; }
+        if w.kind == "search": Search { w: root.w; }
+    }
+    drag := TouchArea {
+        enabled: root.edit;
+        visible: root.edit;
+        mouse-cursor: self.pressed ? grabbing : grab;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.pressed(); }
+            if e.kind == PointerEventKind.up { root.dropped(); }
+        }
+        moved => {
+            if self.pressed {
+                self.go((root.x + (self.mouse-x - self.pressed-x) * root.k), (root.y + (self.mouse-y - self.pressed-y) * root.k));
+            }
+        }
+        scroll-event(e) => {
+            root.resizing(max(0.4, min(3, round((root.w.size + (e.delta-y > 0 ? 0.05 : -0.05)) * 20) / 20)));
+            root.dropped();
+            accept
+        }
+        // sticks to the middle of the screen
+        function go(nx: length, ny: length) {
+            root.moving(
+                (abs((nx + root.width * root.k / 2 - root.area-w / 2) / 1px) < 14 * root.zoom ? (root.area-w - root.width * root.k) / 2 : max(0px, min(root.area-w - root.width * root.k, nx))) / root.area-w,
+                (abs((ny + root.height * root.k / 2 - root.area-h / 2) / 1px) < 14 * root.zoom ? (root.area-h - root.height * root.k) / 2 : max(0px, min(root.area-h - root.height * root.k, ny))) / root.area-h);
+        }
+    }
+}

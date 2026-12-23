@@ -1,4 +1,5 @@
 import { Theme, Icons, Icon, Label, Glass, IconButton } from "theme.slint";
+import { WeatherIcon } from "widgets.slint";
 
 export struct Workspace { id: int, active: bool, occupied: bool, urgent: bool }
 export struct TrayItem { id: string, icon: image, title: string }
@@ -12,6 +13,9 @@ export global BarData {
     in property <string> hour: "00";
     in property <string> minute: "00";
     in property <string> date;
+    in property <bool> has-weather;
+    in property <int> temp;
+    in property <int> sky-icon;
     in property <[TrayItem]> tray;
     // "wifi", "ethernet" or "" (offline)
     in property <string> net-kind;
@@ -70,6 +74,8 @@ export global BarLook {
     in property <bool> show-media: true;
     in property <bool> show-tray: true;
     in property <bool> numbers: false;
+    in property <bool> search: false;
+    in property <bool> show-weather: true;
     out property <bool> vertical: edge == "left" || edge == "right";
     // one panel, a panel per group, or a panel per item
     out property <bool> one: style == "full" || style == "floating";
@@ -251,6 +257,25 @@ component HBar inherits Rectangle {
             pad: BarLook.each ? 6px : 0px;
             Launch { y: (parent.height - self.height) / 2; }
         }
+        if BarLook.search: HGroup {
+            glass: BarLook.each;
+            pad: 0px;
+            Rectangle {
+                width: 170px;
+                height: BarLook.each ? parent.height : 30px;
+                y: (parent.height - self.height) / 2;
+                border-radius: self.height / 2;
+                background: search-ta.has-hover ? #ffffff1f : BarLook.each ? transparent : #ffffff10;
+                animate background { duration: Theme.fast; }
+                search-ta := TouchArea { clicked => { BarData.launcher(); } }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    spacing: 8px;
+                    Icon { image: Icons.search; tint: Theme.subtext; width: 14px; height: 14px; y: (parent.height - self.height) / 2; }
+                    Label { text: "Search"; color: Theme.subtext; font-size: 12px; }
+                }
+            }
+        }
         HGroup {
             glass: BarLook.each;
             pad: BarLook.each ? 14px : 2px;
@@ -285,6 +310,11 @@ component HBar inherits Rectangle {
                 if BarData.recording: Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.danger; y: (parent.height - self.height) / 2; }
                 Label { text: BarData.clock; font-size: 15px; font-weight: 700; }
                 if BarLook.show-date: Label { text: BarData.date; color: Theme.subtext; font-size: 12px; }
+                if BarLook.show-weather && BarData.has-weather: HorizontalLayout {
+                    spacing: 5px;
+                    WeatherIcon { code: BarData.sky-icon; tint: Theme.accent; width: 16px; height: 16px; y: (parent.height - self.height) / 2; }
+                    Label { text: BarData.temp + "°"; font-size: 12px; color: Theme.subtext; }
+                }
             }
         }
     }
@@ -369,6 +399,11 @@ component VBar inherits Rectangle {
             pad: BarLook.each ? 6px : 0px;
             Launch { x: (parent.width - self.width) / 2; }
         }
+        if BarLook.search: VGroup {
+            glass: BarLook.each;
+            pad: BarLook.each ? 6px : 0px;
+            Chip { x: (parent.width - self.width) / 2; clicked => { BarData.launcher(); } Icon { image: Icons.search; width: 16px; height: 16px; } }
+        }
         VGroup {
             glass: BarLook.each;
             pad: BarLook.each ? 14px : 2px;
@@ -398,6 +433,7 @@ component VBar inherits Rectangle {
                 if BarData.recording: Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.danger; x: (parent.width - self.width) / 2; }
                 Label { text: BarData.hour; font-size: 16px; font-weight: 700; horizontal-alignment: center; }
                 Label { text: BarData.minute; font-size: 16px; font-weight: 700; horizontal-alignment: center; color: Theme.accent; }
+                if BarLook.show-weather && BarData.has-weather: Label { text: BarData.temp + "°"; height: 20px; font-size: 11px; color: Theme.subtext; horizontal-alignment: center; }
             }
         }
     }
@@ -601,7 +637,13 @@ component Island inherits Rectangle {
         if root.kind == 4: VerticalLayout {
             alignment: center;
             Label { text: BarData.clock; font-size: 34px; font-weight: 700; color: white; horizontal-alignment: center; }
-            Label { text: BarData.date; font-size: 13px; color: Theme.accent; horizontal-alignment: center; }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Label { text: BarData.date; font-size: 13px; color: Theme.accent; }
+                if BarData.has-weather: WeatherIcon { code: BarData.sky-icon; tint: white; width: 16px; height: 16px; }
+                if BarData.has-weather: Label { text: BarData.temp + "°"; font-size: 13px; color: white; }
+            }
         }
     }
 }

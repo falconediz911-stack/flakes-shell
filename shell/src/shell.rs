@@ -2,11 +2,12 @@
 
 use crate::config::{self, Config};
 use crate::theme::{self, Fader, Palette};
-use crate::{apps, clip, hypr, ipc, notify, shot, sys, tray, viz, wall};
+use crate::sys::strftime;
+use crate::{apps, clip, desk, hypr, ipc, notify, shot, sys, tray, viz, wall, weather};
 use crate::{
     AppItem, Bar, BarData, BtDevice, Carousel, ClipItem, Clipboard, ControlCenter, ControlData, Desk, DeskData, Dock, DockData,
     DockItem, Launcher, MenuEntry, Net, Notif, NotifAction, NotifData, Osd, OvWindow, OvWorkspace, Overview, Popups, PowerMenu,
-    Shot, Theme, TrayItem, TrayMenu, WallItem, WinRect, Workspace,
+    Shot, Theme, TrayItem, TrayMenu, WallItem, WidgetItem, WinRect, Workspace,
 };
 use flakes_wayland::{self as fw, Anchor, KeyboardInteractivity, Layer, Spec};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -35,20 +36,6 @@ fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> { ModelRc::new(VecModel::f
 
 fn s(x: impl AsRef<str>) -> SharedString { SharedString::from(x.as_ref()) }
 
-/// Local time with strftime.
-pub fn strftime(fmt: &str) -> String {
-    unsafe {
-        let t = libc::time(std::ptr::null_mut());
-        let mut tm: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&t, &mut tm);
-        let mut buf = [0u8; 128];
-        let f = std::ffi::CString::new(fmt).unwrap_or_default();
-        let n = libc::strftime(buf.as_mut_ptr() as *mut libc::c_char, buf.len(), f.as_ptr(), &tm);
-        String::from_utf8_lossy(&buf[..n]).into_owned()
-    }
-}
-
-fn hour() -> i32 { strftime("%H").parse().unwrap_or(12) }
 
 // ------------------------------------------------------------ theme plumbing
 
@@ -135,7 +122,15 @@ pub struct App {
     media_art: RefCell<Option<std::path::PathBuf>>,
     networks: RefCell<Vec<sys::Wifi>>,
     bt_devs: RefCell<Vec<sys::BtDev>>,
-    stats: RefCell<sys::Stats>,
+    stats: std::sync::Arc<std::sync::Mutex<sys::Stats>>,
+    /// the widgets, the same on every monitor
+    widgets: Rc<VecModel<WidgetItem>>,
+    weather: RefCell<Option<weather::Weather>>,
+    /// windows hide every desktop: the widgets can rest
+    covered: Cell<bool>,
+    viz_timer: Timer,
+    notif_timer: Timer,
+    preview_timer: Timer,
     cpu_hist: RefCell<Vec<f32>>,
     colors_mtime: Cell<u64>,
     children: RefCell<Vec<std::process::Child>>,
@@ -213,7 +208,13 @@ impl App {
             media_art: RefCell::new(None),
             networks: RefCell::new(vec![]),
             bt_devs: RefCell::new(vec![]),
-            stats: RefCell::new(sys::Stats::new()),
+            stats: std::sync::Arc::new(std::sync::Mutex::new(sys::Stats::new())),
+            widgets: Rc::new(VecModel::from(desk::items(&cfg.widgets))),
+            weather: RefCell::new(weather::cached(&cfg.weather)),
+            covered: Cell::new(false),
+            viz_timer: Timer::default(),
+            notif_timer: Timer::default(),
+            preview_timer: Timer::default(),
             cpu_hist: RefCell::new(vec![0.0; 40]),
             colors_mtime: Cell::new(0),
             children: RefCell::new(vec![]),
@@ -334,6 +335,8 @@ impl App {
         l.set_show_media(cfg.bar.media);
         l.set_show_tray(cfg.bar.tray);
         l.set_numbers(cfg.bar.numbers);
+        l.set_search(cfg.bar.search);
+        l.set_show_weather(cfg.bar.weather);
     }
 
     /// Only the bar takes the mouse, plus the island while it is big: its
@@ -388,27 +391,89 @@ impl App {
     fn apply_windows(&self) {
         let cfg = self.cfg.borrow();
         let w = &cfg.windows;
-        if !w.manage { return; }
+        // game mode turned the effects off: leave them off
+        if !w.manage || self.game_mode.borrow().is_some() { return; }
         let p = theme::target(&cfg);
         let col = if w.accent_border {
             let c = |x: theme::Rgb| format!("\"rgba({}ee)\"", x.to_hex().trim_start_matches('#'));
             format!(", col = {{ active_border = {{ colors = {{ {}, {} }}, angle = 45 }}, inactive_border = \"rgba({}aa)\" }}", c(p.accent), c(p.accent2), p.surface2.to_hex().trim_start_matches('#'))
         } else { String::new() };
-        let round = if w.round { format!(", decoration = {{ rounding = {} }}", cfg.look.radius.round().clamp(0.0, 40.0) as i32) } else { String::new() };
-        hypr::eval(&format!("hl.config({{ general = {{ gaps_out = {}, gaps_in = {}, border_size = {}{col} }}{round} }})",
-            w.gaps_out.clamp(0, 60), w.gaps_in.clamp(0, 40), w.border.clamp(0, 12)));
+        let round = if w.round { cfg.look.radius.round() as i32 } else { w.rounding }.clamp(0, 60);
+        let layout = if ["master", "scrolling"].contains(&w.layout.as_str()) { &w.layout } else { "dwindle" };
+        hypr::eval(&format!("hl.config({{ general = {{ gaps_out = {}, gaps_in = {}, border_size = {}, layout = \"{layout}\"{col} }}, decoration = {{ rounding = {round}, rounding_power = {:.2}, inactive_opacity = {:.2}, blur = {{ enabled = {}, size = {} }}, shadow = {{ enabled = {} }} }}, animations = {{ enabled = {} }} }})",
+            w.gaps_out.clamp(0, 60), w.gaps_in.clamp(0, 40), w.border.clamp(0, 12), w.smooth.clamp(1.0, 10.0), w.opacity.clamp(0.3, 1.0), w.blur > 0, w.blur.clamp(1, 20), w.shadow, w.anim != "off"));
+        // name, curve, speed, how windows and workspaces come in
+        let (curve, speed, win, ws) = match w.anim.as_str() {
+            "smooth" => ("{ 0.22, 1 }, { 0.36, 1 }", 4.5, "popin 88%", "slidefade 20%"),
+            "bouncy" => ("{ 0.34, 1.45 }, { 0.5, 1 }", 5.5, "popin 70%", "slide"),
+            "snappy" => ("{ 0.16, 1 }, { 0.3, 1 }", 2.2, "popin 95%", "slide"),
+            _ => return,
+        };
+        hypr::eval(&format!("hl.curve(\"flakes\", {{ type = \"bezier\", points = {{ {curve} }} }}); for _, l in ipairs({{ \"windowsIn\", \"windowsOut\", \"windowsMove\", \"windows\" }}) do hl.animation({{ leaf = l, enabled = true, speed = {speed}, bezier = \"flakes\", style = l ~= \"windowsMove\" and \"{win}\" or nil }}) end; hl.animation({{ leaf = \"workspaces\", enabled = true, speed = {speed}, bezier = \"flakes\", style = \"{ws}\" }})"));
     }
 
     fn apply_widget_cfg(&self) {
-        let w = self.cfg.borrow().widgets.clone();
+        desk::sync(&self.widgets, desk::items(&self.cfg.borrow().widgets));
+        self.tick_clock();
+        self.show_weather();
+        self.tick_stats();
+    }
+
+    // -------------------------------------------------------- weather
+
+    fn show_weather(&self) {
+        let cfg = self.cfg.borrow();
+        let w = self.weather.borrow();
+        self.each_desk(|d| desk::set_weather(d, &cfg, w.as_ref()));
+        self.each_bar(|d| {
+            d.set_has_weather(w.is_some());
+            if let Some(w) = w.as_ref() { d.set_temp(w.temp); d.set_sky_icon(weather::icon(w.code, w.day)); }
+        });
+    }
+
+    /// A new forecast when the last one is old (only if you picked a place and
+    /// something shows it).
+    fn tick_weather(&self) {
+        let cfg = self.cfg.borrow();
+        let used = cfg.bar.weather || cfg.widgets.items.iter().any(|w| w.on && (w.kind == "weather" || w.kind == "location"));
+        if cfg.weather.place.is_empty() || !used { return; }
+        let key = weather::key(&cfg.weather);
+        if self.weather.borrow().as_ref().is_some_and(|w| w.key == key && weather::fresh(w)) { self.show_weather(); return; }
+        let c = cfg.weather.clone();
+        bg(move || weather::fetch(&c), move |a, w| if let Some(w) = w {
+            // the place may have changed meanwhile
+            if w.key == weather::key(&a.cfg.borrow().weather) { *a.weather.borrow_mut() = Some(w); a.show_weather(); }
+        });
+    }
+
+    /// The mouse cursor, for Hyprland and the GTK apps.
+    fn apply_cursor(&self) {
+        let c = self.cfg.borrow().cursor.clone();
+        if c.theme.is_empty() { return; }
+        let size = c.size.clamp(12, 128);
+        hypr::request(&format!("setcursor {} {size}", c.theme));
+        // apps started from now on
+        hypr::eval(&format!("hl.env(\"XCURSOR_THEME\", {}); hl.env(\"XCURSOR_SIZE\", \"{size}\"); hl.env(\"HYPRCURSOR_THEME\", {}); hl.env(\"HYPRCURSOR_SIZE\", \"{size}\")", hypr::lua_str(&c.theme), hypr::lua_str(&c.theme)));
+        std::thread::spawn(move || if sys::have("gsettings") {
+            sys::run("gsettings", &["set", "org.gnome.desktop.interface", "cursor-theme", &c.theme]);
+            sys::run("gsettings", &["set", "org.gnome.desktop.interface", "cursor-size", &size.to_string()]);
+        });
+    }
+
+    // -------------------------------------------------------- arranging the widgets
+
+    fn set_editing(&self, on: bool) {
+        self.editing.set(on);
         for d in self.desks.borrow().iter() {
-            d.set_show_clock(w.clock);
-            d.set_show_card(w.card);
-            d.set_show_media(w.media);
-            d.set_clock_x(w.clock_pos[0]); d.set_clock_y(w.clock_pos[1]);
-            d.set_card_x(w.card_pos[0]); d.set_card_y(w.card_pos[1]);
-            d.set_media_x(w.media_pos[0]); d.set_media_y(w.media_pos[1]);
+            d.set_dim(self.covered.get());
+            d.set_edit(on);
+            // over the windows, with the keyboard, until it is done
+            fw::set_keyboard(d.window(), if on { KeyboardInteractivity::Exclusive } else { KeyboardInteractivity::None });
+            fw::set_layer(d.window(), if on { Layer::Top } else { Layer::Bottom });
+            if on { d.invoke_focus_keys(); }
         }
+        if !on { self.cfg.borrow().save(); }
+        self.tick_clock();
     }
 
     fn each_bar(&self, f: impl Fn(&BarData<'_>)) {
@@ -438,15 +503,17 @@ impl App {
     }
 
     fn wire_desk(self: &Rc<Self>, desk: &Desk) {
-        desk.global::<DeskData>().on_media(|c| { let c = c.to_string(); std::thread::spawn(move || sys::media(&c)); });
-        let w = desk.as_weak();
-        desk.on_moved(move || {
-            let (Some(a), Some(d)) = (app(), w.upgrade()) else { return };
-            let mut cfg = a.cfg.borrow_mut();
-            cfg.widgets.clock_pos = [d.get_clock_x(), d.get_clock_y()];
-            cfg.widgets.card_pos = [d.get_card_x(), d.get_card_y()];
-            cfg.widgets.media_pos = [d.get_media_x(), d.get_media_y()];
-            cfg.save();
+        let d = desk.global::<DeskData>();
+        d.on_media(|c| { let c = c.to_string(); std::thread::spawn(move || sys::media(&c)); });
+        d.on_launcher(|| command("launcher"));
+        d.on_settings(|| sys::spawn("flakes-settings", &["--page", "Widgets"]));
+        desk.set_items(ModelRc::from(self.widgets.clone()));
+        desk.on_done(|| if let Some(a) = app() { a.set_editing(false) });
+        desk.on_moved(|i, x, y, size| {
+            let Some(a) = app() else { return };
+            let Some(it) = a.widgets.row_data(i as usize) else { return };
+            // saved when you are done
+            a.cfg.borrow_mut().widgets.edit(&it.kind, |w| (w.x, w.y, w.size) = (x, y, size));
         });
     }
 
@@ -485,7 +552,11 @@ impl App {
             None => (String::new(), Image::default()),
         };
         self.each_bar(|d| { d.set_title(s(&title)); d.set_title_icon(icon.clone()); });
+        // a desktop is out of sight when its workspace has a tiled window
+        let covered = !mons.is_empty() && mons.iter().all(|m| clients.iter().any(|c| c.mapped && c.workspace.id == m.active_workspace.id && !c.floating));
+        let seen = self.covered.replace(covered) && !covered;
         *self.clients.borrow_mut() = clients;
+        if seen { self.tick_clock(); self.tick_stats(); }
         self.refresh_dock(active.as_ref().map(|c| c.class.clone()));
         if self.overview.get_open() { self.fill_overview(); }
     }
@@ -770,6 +841,7 @@ impl App {
         self.control.global::<NotifData>().set_history(model(history));
         self.each_bar(|d| d.set_notif_count(hist_n as i32));
         if count > 0 {
+            if !self.notif_timer.running() { self.notif_timer.start(TimerMode::Repeated, Duration::from_millis(250), || if let Some(a) = app() { a.tick_notifs() }); }
             fw::set_layer_size(self.popups.window(), 420, (count as u32 * 160 + 20).min(900));
             if !self.popups.window().is_visible() {
                 fw::set_output(self.popups.window(), focused_output());
@@ -794,7 +866,7 @@ impl App {
             }
             v.retain(|n| n.popup || !n.n.transient);
         }
-        if changed { self.refresh_notifs(); }
+        if changed { self.refresh_notifs(); } else { self.notif_timer.stop(); }
     }
 
     fn dismiss(&self, id: u32) {
@@ -936,11 +1008,7 @@ impl App {
     }
 
     fn toggle_rice(self: &Rc<Self>) {
-        if self.editing.get() {
-            self.editing.set(false);
-            for d in self.desks.borrow().iter() { d.set_edit(false); }
-            return;
-        }
+        if self.editing.get() { self.set_editing(false); return; }
         self.rice.set(!self.rice.get());
         self.control.global::<ControlData>().set_rice(self.rice.get());
         self.apply_look();
@@ -1010,56 +1078,57 @@ impl App {
             if let Some(i) = &art_img { d.set_media_art(i.clone()); }
         });
         let mut v = self.viz.borrow_mut();
-        if m.playing && !v.running() { v.start(); } else if !m.playing && v.running() { v.stop(); }
+        if m.playing && !v.running() {
+            v.start();
+            self.viz_timer.start(TimerMode::Repeated, Duration::from_millis(33), || if let Some(a) = app() { a.tick_viz() });
+        } else if !m.playing && v.running() { v.stop(); }
         *self.media.borrow_mut() = m;
     }
 
     fn tick_viz(&self) {
-        if !self.viz.borrow().running() { return; }
+        if !self.viz.borrow().running() { self.viz_timer.stop(); return; }
         let levels = self.viz.borrow().levels.lock().map(|l| l.clone()).unwrap_or_default();
         let m = model(levels);
-        self.each_bar(|d| d.set_viz(m.clone()));
-        self.each_desk(|d| d.set_viz(m.clone()));
+        if self.cfg.borrow().bar.media { self.each_bar(|d| d.set_viz(m.clone())); }
+        if !self.covered.get() { self.each_desk(|d| d.set_viz(m.clone())); }
     }
 
     fn tick_clock(&self) {
-        let time = strftime("%H:%M");
-        let date = strftime("%a %-d %b");
-        let h24 = self.cfg.borrow().bar.clock24;
-        let hh = if h24 { strftime("%H") } else { strftime("%I") };
-        let minute = strftime("%M");
-        let clock = if h24 { time.clone() } else { strftime("%-I:%M %p") };
-        self.each_bar(|d| { d.set_clock(s(&clock)); d.set_hour(s(&hh)); d.set_minute(s(&minute)); d.set_date(s(&date)); });
-        let time = if h24 { time } else { strftime("%-I:%M") };
-        let secs = strftime("%S");
-        let long = strftime("%A, %-d %B");
+        let cfg = self.cfg.borrow();
+        let h24 = cfg.bar.clock24;
+        let (time, date, minute) = (strftime(if h24 { "%H:%M" } else { "%-I:%M %p" }), strftime("%a %-d %b"), strftime("%M"));
+        let hh = strftime(if h24 { "%H" } else { "%I" });
+        self.each_bar(|d| { d.set_clock(s(&time)); d.set_hour(s(&hh)); d.set_minute(s(&minute)); d.set_date(s(&date)); });
+        if self.covered.get() && !self.editing.get() { return; }
         let name = self.control.global::<ControlData>().get_user();
-        let greet = match hour() { 5..=11 => "Good morning", 12..=17 => "Good afternoon", 18..=22 => "Good evening", _ => "Good night" };
-        self.each_desk(|d| {
-            d.set_time(s(&time));
-            d.set_seconds(s(&secs));
-            d.set_date(s(&long));
-            d.set_greeting(s(format!("{greet}, {name}")));
-        });
+        self.each_desk(|d| desk::set_time(d, &cfg, &name));
+        if let Some(w) = self.weather.borrow().as_ref() { let t = weather::local_time(w, h24); self.each_desk(|d| d.set_place_time(s(&t))); }
     }
 
     fn tick_stats(&self) {
-        let (cpu, ram, ram_text, gpu, temp) = self.stats.borrow_mut().sample();
-        let hist = {
-            let mut h = self.cpu_hist.borrow_mut();
-            h.push(cpu);
-            if h.len() > 40 { h.remove(0); }
-            h.clone()
-        };
-        let hm = model(hist);
-        self.each_desk(|d| {
-            d.set_cpu(cpu);
-            d.set_ram(ram);
-            d.set_gpu(gpu);
-            d.set_cpu_temp(temp);
-            d.set_memory(s(&ram_text));
-            d.set_cpu_history(hm.clone());
-            d.set_uptime(s(sys::uptime()));
+        // nobody sees the card: nothing to measure
+        if self.covered.get() || !self.cfg.borrow().widgets.get("card").on { return; }
+        let st = self.stats.clone();
+        // on a worker: nvidia-smi alone takes a few frames
+        bg(move || st.lock().map(|mut s| s.sample()).ok(), |a, r| {
+            let Some((cpu, ram, ram_text, gpu, temp)) = r else { return };
+            let hist = {
+                let mut h = a.cpu_hist.borrow_mut();
+                h.push(cpu);
+                if h.len() > 40 { h.remove(0); }
+                h.clone()
+            };
+            let hm = model(hist);
+            let up = sys::uptime();
+            a.each_desk(|d| {
+                d.set_cpu(cpu);
+                d.set_ram(ram);
+                d.set_gpu(gpu);
+                d.set_cpu_temp(temp);
+                d.set_memory(s(&ram_text));
+                d.set_cpu_history(hm.clone());
+                d.set_uptime(s(&up));
+            });
         });
     }
 
@@ -1224,6 +1293,7 @@ impl App {
             else if ["mp4", "webm", "mkv", "mov", "gif"].iter().any(|e| cur.to_lowercase().ends_with(e)) { 2 } else if cur.is_empty() { 0 } else { 1 };
         self.carousel.set_tab(tab);
         self.load_tab(tab);
+        self.preview_timer.start(TimerMode::Repeated, Duration::from_millis(125), || if let Some(a) = app() { a.tick_preview() });
         let _ = self.carousel.show();
         self.carousel.invoke_start();
     }
@@ -1288,7 +1358,7 @@ impl App {
     }
 
     fn tick_preview(&self) {
-        if !self.carousel.get_open() { return; }
+        if !self.carousel.get_open() { self.preview_timer.stop(); return; }
         let frames = self.preview_frames.borrow();
         if frames.is_empty() { return; }
         let i = (self.preview_i.get() + 1) % frames.len();
@@ -1398,6 +1468,12 @@ impl App {
         if old.bar.position != new.bar.position { self.build_outputs(); }
         else if old.bar != new.bar || old.windows != new.windows { self.update_bars(); }
         if old.dock != new.dock { self.place_dock(); self.refresh_hypr(); }
+        if old.cursor != new.cursor { self.apply_cursor(); }
+        if old.weather != new.weather {
+            *self.weather.borrow_mut() = weather::cached(&new.weather);
+            self.show_weather();
+        }
+        self.tick_weather();
         self.fader.fade_to(theme::target(&new));
         if old.wallpaper.current != new.wallpaper.current && !new.wallpaper.current.is_empty() { wall::set(&new.wallpaper.current); }
     }
@@ -1433,8 +1509,7 @@ pub fn command(cmd: &str) {
         "control" | "notifications" => a.open_control(),
         "rice" => a.toggle_rice(),
         "widgets" => {
-            a.editing.set(!a.editing.get());
-            for d in a.desks.borrow().iter() { d.set_edit(a.editing.get()); }
+            a.set_editing(!a.editing.get());
         }
         "terminal" | "files" | "browser" => {
             let apps = a.cfg.borrow().apps.clone();
@@ -1616,17 +1691,50 @@ pub fn run() -> Result<(), String> {
             if ev == "configreloaded" {
                 // a reload brings Hyprland's own settings back
                 a.apply_windows();
+                a.apply_cursor();
                 if bar_margin(&a.cfg.borrow()) != a.margin.get() { a.update_bars(); }
             }
             if let Some(a) = app() { a.hypr_dirty(); }
         });
     });
 
-    // status: every 2 s; media: playerctl follows the players
-    std::thread::spawn(|| loop {
-        let st = (sys::audio(), sys::network(), sys::bluetooth(), sys::battery(), sys::profile(), sys::brightness());
-        ui(move |a| a.apply_status(st));
-        std::thread::sleep(Duration::from_secs(3));
+    // status: now and then, and at once when the sound changes
+    std::thread::spawn(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || if sys::have("pactl") { loop {
+            if let Ok(mut child) = std::process::Command::new("pactl").arg("subscribe").env("LC_ALL", "C")
+                .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() {
+                if let Some(out) = child.stdout.take() {
+                    use std::io::BufRead;
+                    for l in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                        if l.contains(" on sink #") || l.contains(" on source #") || l.contains(" on server") { let _ = tx.send(()); }
+                    }
+                }
+                let _ = child.wait();
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        } });
+        let every = Duration::from_secs(8);
+        let mut st = (sys::audio(), sys::network(), sys::bluetooth(), sys::battery(), sys::profile(), sys::brightness());
+        loop {
+            let now = st.clone();
+            ui(move |a| a.apply_status(now));
+            let next = Instant::now() + every;
+            loop {
+                match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                    Ok(()) => {
+                        // one press sends several
+                        std::thread::sleep(Duration::from_millis(60));
+                        while rx.try_recv().is_ok() {}
+                        let au = sys::audio();
+                        if au != st.0 { st.0 = au; let now = st.clone(); ui(move |a| a.apply_status(now)); }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(_) => { std::thread::sleep(Duration::from_secs(3)); break; }
+                }
+            }
+            st = (sys::audio(), sys::network(), sys::bluetooth(), sys::battery(), sys::profile(), sys::brightness());
+        }
     });
     std::thread::spawn(|| {
         let m = sys::media_now();
@@ -1658,17 +1766,19 @@ pub fn run() -> Result<(), String> {
     {
         let mut ts = a.timers.borrow_mut();
         ts.push(mk(1000, |a| a.tick_clock()));
-        ts.push(mk(250, |a| a.tick_notifs()));
-        ts.push(mk(33, |a| a.tick_viz()));
         ts.push(mk(2000, |a| a.tick_stats()));
         ts.push(mk(1000, |a| a.watch_colors()));
-        ts.push(mk(125, |a| a.tick_preview()));
+        ts.push(mk(60_000, |a| a.tick_weather()));
         ts.push(mk(4000, |a| a.refresh_tray()));
     }
     a.tick_clock();
     a.tick_stats();
     a.refresh_status();
     a.refresh_tray();
+    a.show_weather();
+    a.tick_weather();
+    // after the cursor Hyprland's own config sets at login
+    Timer::single_shot(Duration::from_millis(1500), || if let Some(a) = app() { a.apply_cursor() });
 
     // the wallpaper daemon and the clipboard watchers
     if !wall::send("ping") {

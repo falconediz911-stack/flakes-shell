@@ -1,4 +1,5 @@
 import { Theme, Icons, Icon, Label, Glass, IconButton } from "theme.slint";
+import { Placed, WidgetItem, DeskData } from "widgets.slint";
 
 // ------------------------------------------------------------ overview
 
@@ -78,263 +79,60 @@ export component Overview inherits Window {
 
 // ------------------------------------------------------------ desktop widgets
 
-export global DeskData {
-    in property <string> time: "00:00";
-    in property <string> seconds: "00";
-    in property <string> date;
-    in property <string> greeting;
-    in property <string> os;
-    in property <string> kernel;
-    in property <string> uptime;
-    in property <string> packages;
-    in property <string> cpu-name;
-    in property <string> gpu-name;
-    in property <string> memory;
-    in property <float> cpu: 0;
-    in property <float> ram: 0;
-    in property <float> gpu: 0;
-    in property <int> cpu-temp;
-    in property <[float]> cpu-history;
-    in property <bool> has-media;
-    in property <bool> playing;
-    in property <string> media-title;
-    in property <string> media-artist;
-    in property <image> media-art;
-    in property <bool> has-art;
-    in property <[float]> viz;
-    callback media(string);
-}
-
-component Graph inherits Rectangle {
-    in property <[float]> values;
-    in property <color> stroke: Theme.accent;
-    clip: true;
-    HorizontalLayout {
-        alignment: end;
-        spacing: 2px;
-        for v in root.values: Rectangle {
-            width: 4px;
-            height: max(2px, root.height * v);
-            y: root.height - self.height;
-            border-radius: 2px;
-            background: @linear-gradient(0deg, root.stroke.with-alpha(0.25) 0%, root.stroke 100%);
-            animate height { duration: 400ms; }
-        }
-    }
-}
-
-component Ring inherits Rectangle {
-    in property <float> value;
-    in property <string> label;
-    in property <color> stroke: Theme.accent;
-    width: 76px;
-    height: 96px;
-    Rectangle {
-        y: 0;
-        width: 72px;
-        height: 72px;
-        border-radius: 36px;
-        border-width: 6px;
-        border-color: Theme.surface2;
-    }
-    Path {
-        y: 0;
-        width: 72px;
-        height: 72px;
-        viewbox-width: 72;
-        viewbox-height: 72;
-        stroke: root.stroke;
-        stroke-width: 6px;
-        MoveTo { x: 36; y: 3; }
-        ArcTo {
-            x: 36 + 33 * sin(360deg * max(0.001, min(0.999, root.value)));
-            y: 36 - 33 * cos(360deg * max(0.001, min(0.999, root.value)));
-            radius-x: 33;
-            radius-y: 33;
-            large-arc: root.value > 0.5;
-            sweep: true;
-        }
-    }
-    Label { y: 26px; height: 20px; text: round(root.value * 100) + "%"; horizontal-alignment: center; font-weight: 700; width: 72px; x: 0; }
-    Label { y: 76px; height: 18px; text: root.label; horizontal-alignment: center; color: Theme.subtext; font-size: 11px; width: 72px; x: 0; }
-}
-
 export component Desk inherits Window {
     in property <bool> shown: false;
     in property <bool> edit: false;
-    // widget positions, in fractions of the screen
-    in-out property <float> clock-x: 0.04;
-    in-out property <float> clock-y: 0.08;
-    in-out property <float> card-x: 0.74;
-    in-out property <float> card-y: 0.08;
-    in-out property <float> media-x: 0.04;
-    in-out property <float> media-y: 0.72;
-    in property <bool> show-clock: true;
-    in property <bool> show-card: true;
-    in property <bool> show-media: true;
-    callback moved();
-    background: transparent;
+    // windows are in the way while arranging
+    in property <bool> dim: false;
+    in-out property <[WidgetItem]> items;
+    callback moved(int, float, float, float);
+    callback done();
+    public function focus-keys() { keys.focus(); }
+    background: edit && dim ? #04070da0 : transparent;
     default-font-family: Theme.font;
-    property <float> big: Theme.rice-mode ? 1.12 : 1;
-    animate big { duration: Theme.long; easing: ease-in-out; }
+    animate background { duration: Theme.med; }
 
-    // clock
-    if root.show-clock: Rectangle {
-        x: root.width * root.clock-x;
-        y: root.height * root.clock-y;
-        width: clock-col.preferred-width;
-        height: clock-col.preferred-height;
-        opacity: root.shown ? 1 : 0;
-        animate opacity { duration: Theme.long; }
-        clock-col := VerticalLayout {
-            spacing: 0;
-            HorizontalLayout {
-                spacing: 8px;
-                Text {
-                    text: DeskData.time;
-                    font-family: Theme.font;
-                    font-size: 132px * root.big;
-                    font-weight: 800;
-                    color: Theme.text;
-                    letter-spacing: -4px;
-                }
-                Text {
-                    text: DeskData.seconds;
-                    font-family: Theme.font;
-                    font-size: 34px * root.big;
-                    font-weight: 600;
-                    color: Theme.accent;
-                    vertical-alignment: bottom;
-                }
-            }
-            Text { text: DeskData.date; font-family: Theme.font; font-size: 26px * root.big; color: Theme.text.with-alpha(0.85); }
-            Text { text: DeskData.greeting; font-family: Theme.font; font-size: 18px * root.big; color: Theme.accent2; }
-        }
-        if root.edit: TouchArea {
-            moved => {
-                root.clock-x = max(0, min(0.95, root.clock-x + (self.mouse-x - self.pressed-x) / root.width));
-                root.clock-y = max(0, min(0.95, root.clock-y + (self.mouse-y - self.pressed-y) / root.height));
-            }
-            pointer-event(e) => { if e.kind == PointerEventKind.up { root.moved(); } }
-        }
+    keys := FocusScope {
+        key-pressed(e) => { if root.edit && (e.text == Key.Escape || e.text == Key.Return) { root.done(); return accept; } reject }
     }
-
-    // system card
-    if root.show-card: Glass {
-        x: root.width * root.card-x;
-        y: root.height * root.card-y;
-        width: 380px;
-        height: card-col.preferred-height;
+    // where things line up
+    if root.edit: Rectangle { x: root.width / 2; width: 1px; background: Theme.accent.with-alpha(0.35); }
+    if root.edit: Rectangle { y: root.height / 2; height: 1px; background: Theme.accent.with-alpha(0.35); }
+    for w[i] in root.items: Placed {
+        item: w;
+        area-w: root.width;
+        area-h: root.height;
+        edit: root.edit;
+        visible: w.kind != "media" || DeskData.has-media || root.edit;
         opacity: root.shown ? 1 : 0;
-        animate opacity { duration: Theme.long; delay: 120ms; }
-        border-radius: Theme.radius + 6px;
-        card-col := VerticalLayout {
-            padding: 18px;
-            spacing: 6px;
-            HorizontalLayout {
-                spacing: 12px;
-                Icon { image: Icons.nanoos; tint: Theme.accent; width: 34px; height: 30px; }
-                VerticalLayout {
-                    Label { text: DeskData.os; font-size: 16px; font-weight: 700; }
-                    Label { text: DeskData.kernel; font-size: 12px; color: Theme.subtext; }
-                }
-            }
-            Rectangle { height: 6px; }
-            for row in [
-                { k: "Uptime", v: DeskData.uptime },
-                { k: "Packages", v: DeskData.packages },
-                { k: "CPU", v: DeskData.cpu-name },
-                { k: "GPU", v: DeskData.gpu-name },
-                { k: "Memory", v: DeskData.memory },
-            ]: HorizontalLayout {
-                spacing: 10px;
-                Label { text: row.k; color: Theme.accent; width: 78px; font-weight: 600; }
-                Label { text: row.v; }
-            }
-            Rectangle { height: 8px; }
-            HorizontalLayout {
-                alignment: space-around;
-                Ring { value: DeskData.cpu; label: "CPU " + DeskData.cpu-temp + "°"; }
-                Ring { value: DeskData.ram; label: "Memory"; stroke: Theme.accent2; }
-                Ring { value: DeskData.gpu; label: "GPU"; stroke: Theme.good; }
-            }
-            Graph { height: 46px; values: DeskData.cpu-history; }
-        }
-        if root.edit: TouchArea {
-            moved => {
-                root.card-x = max(0, min(0.95, root.card-x + (self.mouse-x - self.pressed-x) / root.width));
-                root.card-y = max(0, min(0.95, root.card-y + (self.mouse-y - self.pressed-y) / root.height));
-            }
-            pointer-event(e) => { if e.kind == PointerEventKind.up { root.moved(); } }
-        }
-    }
-
-    // now playing
-    if root.show-media && DeskData.has-media: Glass {
-        x: root.width * root.media-x;
-        y: root.height * root.media-y;
-        width: 420px;
-        height: 132px;
-        opacity: root.shown ? 1 : 0;
-        animate opacity { duration: Theme.long; delay: 200ms; }
-        border-radius: Theme.radius + 6px;
-        clip: true;
-        if DeskData.has-art: Image { source: DeskData.media-art; width: 100%; height: 100%; image-fit: cover; opacity: 0.25; }
-        HorizontalLayout {
-            padding: 16px;
-            spacing: 16px;
-            Rectangle {
-                width: 100px;
-                border-radius: 16px;
-                background: Theme.surface2;
-                clip: true;
-                if DeskData.has-art: Image { source: DeskData.media-art; width: 100%; height: 100%; image-fit: cover; }
-                if !DeskData.has-art: Icon { image: Icons.music; width: 36px; height: 36px; tint: Theme.accent; }
-            }
-            VerticalLayout {
-                alignment: center;
-                spacing: 4px;
-                Label { text: DeskData.media-title; font-size: 16px; font-weight: 700; }
-                Label { text: DeskData.media-artist; color: Theme.subtext; }
-                HorizontalLayout {
-                    height: 26px;
-                    spacing: 2px;
-                    alignment: start;
-                    for v in DeskData.viz: Rectangle {
-                        width: 5px;
-                        height: max(3px, 26px * v);
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 2.5px;
-                        background: @linear-gradient(0deg, Theme.accent 0%, Theme.accent2 100%);
-                        animate height { duration: 70ms; }
-                    }
-                }
-                HorizontalLayout {
-                    alignment: start;
-                    spacing: 4px;
-                    IconButton { icon: Icons.prev; size: 14px; clicked => { DeskData.media("previous"); } }
-                    IconButton { icon: DeskData.playing ? Icons.pause : Icons.play; active: true; clicked => { DeskData.media("play-pause"); } }
-                    IconButton { icon: Icons.next; size: 14px; clicked => { DeskData.media("next"); } }
-                }
-            }
-        }
-        if root.edit: TouchArea {
-            moved => {
-                root.media-x = max(0, min(0.95, root.media-x + (self.mouse-x - self.pressed-x) / root.width));
-                root.media-y = max(0, min(0.95, root.media-y + (self.mouse-y - self.pressed-y) / root.height));
-            }
-            pointer-event(e) => { if e.kind == PointerEventKind.up { root.moved(); } }
-        }
+        animate opacity { duration: Theme.long; delay: i * 70ms; }
+        moving(x, y) => { w.x = x; w.y = y; }
+        resizing(s) => { w.size = s; }
+        dropped => { root.moved(i, w.x, w.y, w.size); }
     }
 
     if root.edit: Rectangle {
         x: (root.width - self.width) / 2;
-        y: 70px;
-        width: 420px;
-        height: 44px;
-        border-radius: 22px;
+        y: root.height - 130px;
+        width: tip.preferred-width;
+        height: 52px;
+        border-radius: 26px;
         background: Theme.accent;
-        Label { text: "Drag the widgets. Press SUPER + R when done."; color: Theme.on-accent; horizontal-alignment: center; font-weight: 600; }
+        tip := HorizontalLayout {
+            padding-left: 26px;
+            padding-right: 8px;
+            spacing: 20px;
+            Label { text: "Drag the widgets, scroll on one to resize it"; color: Theme.on-accent; font-weight: 600; font-size: 14px; }
+            Rectangle {
+                y: 8px;
+                width: 90px;
+                height: 36px;
+                border-radius: 18px;
+                background: Theme.on-accent;
+                Label { text: "Done"; color: Theme.accent; font-weight: 700; horizontal-alignment: center; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.done(); } }
+            }
+        }
     }
 }
 

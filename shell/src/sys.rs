@@ -25,6 +25,19 @@ pub fn have(cmd: &str) -> bool {
     std::env::var("PATH").unwrap_or_default().split(':').any(|d| std::path::Path::new(d).join(cmd).is_file())
 }
 
+/// Local time with strftime.
+pub fn strftime(fmt: &str) -> String {
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        let mut buf = [0u8; 128];
+        let f = std::ffi::CString::new(fmt).unwrap_or_default();
+        let n = libc::strftime(buf.as_mut_ptr() as *mut libc::c_char, buf.len(), f.as_ptr(), &tm);
+        String::from_utf8_lossy(&buf[..n]).into_owned()
+    }
+}
+
 // ------------------------------------------------------------ sound
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -56,12 +69,10 @@ pub fn toggle_mic() { run("wpctl", &["set-mute", "@DEFAULT_AUDIO_SOURCE@", "togg
 
 /// (0..1, true) for a laptop backlight.
 pub fn brightness() -> Option<f32> {
-    // "intel_backlight,backlight,120,47%,255"
-    let s = out("brightnessctl", &["-m", "-c", "backlight"])?;
-    let f: Vec<&str> = s.trim().split(',').collect();
-    let cur: f32 = f.get(2)?.parse().ok()?;
-    let max: f32 = f.get(4)?.parse().ok()?;
-    (max > 0.0).then_some(cur / max)
+    let dir = std::fs::read_dir("/sys/class/backlight").ok()?.flatten().next()?.path();
+    let num = |f: &str| std::fs::read_to_string(dir.join(f)).ok()?.trim().parse::<f32>().ok();
+    let max = num("max_brightness")?;
+    (max > 0.0).then_some(num("brightness")? / max)
 }
 pub fn set_brightness(v: f32) { run("brightnessctl", &["-c", "backlight", "set", &format!("{}%", (v.clamp(0.01, 1.0) * 100.0).round())]); }
 pub fn step_brightness(up: bool) { run("brightnessctl", &["-c", "backlight", "set", if up { "5%+" } else { "5%-" }]); }
@@ -184,7 +195,13 @@ pub fn battery() -> Option<Battery> {
     None
 }
 
-pub fn profile() -> String { out("powerprofilesctl", &["get"]).map(|s| s.trim().to_string()).unwrap_or_else(|| "balanced".into()) }
+pub fn profile() -> String {
+    // asked every few seconds: busctl is quick, powerprofilesctl starts Python
+    out("busctl", &["--system", "get-property", "net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles", "ActiveProfile"])
+        .and_then(|s| s.split('"').nth(1).map(String::from))
+        .or_else(|| out("powerprofilesctl", &["get"]).map(|s| s.trim().to_string()))
+        .unwrap_or_else(|| "balanced".into())
+}
 
 pub fn set_profile(p: &str) { run("powerprofilesctl", &["set", p]); }
 
