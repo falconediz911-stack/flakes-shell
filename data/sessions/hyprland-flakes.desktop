@@ -1,6 +1,6 @@
 [Desktop Entry]
 Name=Hyprland (Flakes)
-Comment=Hyprland with Flakes, the NanoOS shell
+Comment=Hyprland with the Flakes shell
 Exec=flakes-session
 Type=Application
 DesktopNames=Hyprland

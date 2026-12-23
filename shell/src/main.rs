@@ -1,4 +1,4 @@
-//! flakes: the NanoOS shell for Hyprland.
+//! flakes: a shell for Hyprland.
 
 slint::include_modules!();
 
@@ -19,16 +19,17 @@ mod viz;
 mod wall;
 mod weather;
 
-const HELP: &str = "flakes: the NanoOS shell for Hyprland
+const HELP: &str = "flakes: a shell for Hyprland
 
   flakes                       run the shell (started by the Flakes session)
   flakes msg COMMAND           tell the running shell to do something:
       launcher | clipboard | power | overview | wallpapers | control
-      rice | widgets | lock | settings | gamemode | dnd
+      rice | widgets | lock | settings | keys | gamemode | dnd
+      terminal | files | browser | tasks
       screenshot area|full|clip
       volume up|down|mute | mic mute | brightness up|down
       media play-pause|next|previous
-      preset NAME | reload | quit
+      preset NAME | reload | restart | quit
   flakes preset list
   flakes preset export NAME FILE    share your rice as one file
   flakes preset import FILE

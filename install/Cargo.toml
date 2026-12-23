@@ -1,6 +1,6 @@
 [package]
 name = "flakes-install"
-version = "1.0.0"
+version = "1.1.0"
 description = "Sets up Flakes for Hyprland in a terminal GUI: login entries, config, presets"
 edition.workspace = true
 license.workspace = true

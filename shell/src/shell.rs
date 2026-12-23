@@ -258,6 +258,8 @@ impl App {
         for b in self.bars.borrow_mut().drain(..) { let _ = b.hide(); }
         for d in self.desks.borrow_mut().drain(..) { let _ = d.hide(); }
         self.themers.borrow_mut().clear();
+        // new desks are not in arrange mode
+        if self.editing.replace(false) { self.cfg.borrow().save(); }
         let cfg = self.cfg.borrow().clone();
         self.margin.set(bar_margin(&cfg));
         let (w, h, zone) = self.bar_size(&cfg);

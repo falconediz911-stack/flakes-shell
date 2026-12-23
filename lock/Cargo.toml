@@ -1,6 +1,6 @@
 [package]
 name = "flakes-lock"
-version = "1.0.0"
+version = "1.1.0"
 description = "Flakes lock screen: ext-session-lock, blurred snapshot, PAM password"
 edition.workspace = true
 license.workspace = true

@@ -43,7 +43,8 @@ fn data() -> PathBuf {
     if local.join("hypr/init.lua").exists() { return local; }
     let sys = PathBuf::from("/usr/share/flakes");
     if sys.join("hypr/init.lua").exists() { return sys; }
-    std::env::current_exe().ok().and_then(|e| e.ancestors().nth(3).map(|p| p.join("flakes/data"))).filter(|p| p.join("hypr/init.lua").exists()).unwrap_or(sys)
+    // target/release/flakes-install → the source tree
+    std::env::current_exe().ok().and_then(|e| e.ancestors().nth(3).map(|p| p.join("data"))).filter(|p| p.join("hypr/init.lua").exists()).unwrap_or(sys)
 }
 
 fn have(cmd: &str) -> bool {
@@ -272,7 +273,7 @@ fn header(f: &mut Frame, area: Rect, t: f32) {
         Line::from(Span::styled(*l, Style::default().fg(if on { Color::White } else { colors[i] }).add_modifier(Modifier::BOLD)))
     }).chain([
         Line::from(""),
-        Line::from(vec![Span::styled("Flakes", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)), Span::styled("  the NanoOS shell for Hyprland", Style::default().fg(DIM))]),
+        Line::from(vec![Span::styled("Flakes", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)), Span::styled("  a shell for Hyprland", Style::default().fg(DIM))]),
     ]).collect();
     f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
 }

@@ -1,6 +1,6 @@
 [package]
 name = "flakes-wall"
-version = "1.0.0"
+version = "1.1.0"
 description = "Flakes wallpapers: pictures, videos (libmpv) and live GPU wallpapers on every monitor, with colours for the shell"
 edition.workspace = true
 license.workspace = true
