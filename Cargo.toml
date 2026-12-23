@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["wayland", "shell", "wall", "lock", "settings", "install", "devtools"]
+
+[workspace.package]
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 4
