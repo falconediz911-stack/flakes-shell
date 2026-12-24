@@ -8,7 +8,7 @@
 set -eu
 step() { printf '\n\033[1;35m== %s\033[0m\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
-as_user() { su tester -c "cd ~/flakes && PATH=\$HOME/.local/bin:\$PATH && $1"; }
+as_user() { su -s /bin/sh tester -c "cd ~/flakes && PATH=\$HOME/.local/bin:\$PATH && $1"; }
 
 step "A user with sudo"
 export DEBIAN_FRONTEND=noninteractive
@@ -16,7 +16,7 @@ if   have pacman; then pacman -Syu --noconfirm --needed sudo
 elif have apt-get; then apt-get update -q && apt-get install -yq sudo
 elif have dnf; then dnf install -y sudo shadow-utils util-linux || dnf install -y sudo
 elif have zypper; then zypper --non-interactive --gpg-auto-import-keys install sudo shadow util-linux
-elif have xbps-install; then xbps-install -Syu xbps && xbps-install -Syu && xbps-install -y sudo shadow util-linux
+elif have xbps-install; then xbps-install -Syu xbps && xbps-install -Syu && { xbps-install -y sudo shadow util-linux || :; }
 elif have apk; then apk add sudo shadow linux-pam util-linux-login
 fi
 id tester >/dev/null 2>&1 || useradd -m tester 2>/dev/null || adduser -D tester
@@ -27,7 +27,7 @@ mkdir -p /etc/sudoers.d
 printf 'tester ALL=(ALL) NOPASSWD: ALL\nDefaults env_keep += "DEBIAN_FRONTEND"\n' > /etc/sudoers.d/tester
 rm -rf /home/tester/flakes
 mkdir /home/tester/flakes
-(cd /src && tar -cf - --exclude=./target --exclude=./.git .) | tar -xf - -C /home/tester/flakes
+for f in /src/* /src/.[!.]*; do case ${f##*/} in target|.git) ;; *) cp -r "$f" /home/tester/flakes/ ;; esac; done
 chown -R tester: /home/tester
 
 step "install.sh --deps"

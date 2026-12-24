@@ -366,7 +366,7 @@ impl App {
         std::thread::spawn(|| {
             let d = distro::this();
             let (needs, uses) = doctor::parts();
-            let command = doctor::command(doctor::family(&d), &needs.iter().chain(&uses).cloned().collect::<Vec<_>>());
+            let command = doctor::command(&d, &needs.iter().chain(&uses).cloned().collect::<Vec<_>>());
             let name = sys::info().os;
             let kernel = sys::out("uname", &["-r"]).map(|k| k.split('-').next().unwrap_or("").trim().to_string()).unwrap_or_default();
             let mut line = vec![format!("Flakes {}", env!("CARGO_PKG_VERSION"))];

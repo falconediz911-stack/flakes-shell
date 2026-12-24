@@ -25,5 +25,5 @@ for _, bin in ipairs({ "/usr/bin/qt6ct", "/run/current-system/sw/bin/qt6ct" }) d
     break
   end
 end
-pcall(require, "user")
+if package.searchpath("user", package.path) then pcall(require, "user") end
 require("flakes/init")

@@ -512,7 +512,7 @@ fn cpu_temp() -> i32 {
     let Ok(rd) = std::fs::read_dir("/sys/class/hwmon") else { return 0 };
     for e in rd.flatten() {
         let name = std::fs::read_to_string(e.path().join("name")).unwrap_or_default();
-        if ["k10temp", "coretemp", "zenpower"].contains(&name.trim()) {
+        if ["k10temp", "coretemp", "zenpower", "cpu_thermal", "soc_thermal"].contains(&name.trim()) {
             if let Some(t) = std::fs::read_to_string(e.path().join("temp1_input")).ok().and_then(|s| s.trim().parse::<i32>().ok()) { return t / 1000; }
         }
     }

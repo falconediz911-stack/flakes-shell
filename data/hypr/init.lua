@@ -4,10 +4,15 @@
 -- The keys follow Hyprland's habits: SUPER + Q is the terminal, SUPER + C
 -- closes, SUPER + R or Space opens the apps.
 
-pcall(require, "flakes/monitors")
-pcall(require, "flakes/input")
-pcall(require, "flakes/cursor")
-pcall(require, "flakes/borders")
+-- files that may be there. (Looked for first: Hyprland 0.55 reports a missing
+-- one as a mistake in your config, even inside pcall.)
+local function optional(name)
+  if package.searchpath(name, package.path) then pcall(require, name) end
+end
+optional("flakes/monitors")
+optional("flakes/input")
+optional("flakes/cursor")
+optional("flakes/borders")
 
 local function flakes(cmd) return hl.dsp.exec_cmd("flakes msg " .. cmd) end
 local function bind(keys, what, flags)
@@ -136,4 +141,4 @@ hl.on("hyprland.start", function()
   hl.exec_cmd("flakes")
 end)
 
-pcall(require, "flakes/my-keys")
+optional("flakes/my-keys")

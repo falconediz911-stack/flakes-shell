@@ -50,19 +50,20 @@ pub fn install(f: Family) -> &'static str {
     }
 }
 
-/// Program, what it is for, its package, and where that has another name.
+/// Program, what it is for, its package, and where that has another name (""
+/// where there is none: one unknown name would stop the whole command).
 type Tool = (&'static str, &'static str, &'static str, &'static [(Family, &'static str)]);
 const TOOLS: &[Tool] = &[
     ("wpctl", "volume and microphone", "wireplumber", &[]),
     ("nmcli", "Wi-Fi and network", "NetworkManager", &[(Family::Arch, "networkmanager"), (Family::Debian, "network-manager"), (Family::Alpine, "networkmanager-cli"), (Family::Nix, "networkmanager")]),
     ("bluetoothctl", "Bluetooth", "bluez", &[(Family::Arch, "bluez-utils")]),
     ("playerctl", "what is playing", "playerctl", &[]),
-    ("cava", "music bars", "cava", &[]),
+    ("cava", "music bars", "cava", &[(Family::Alpine, "")]),
     ("wl-copy", "clipboard history", "wl-clipboard", &[]),
     ("grim", "screenshots", "grim", &[]),
     ("ffmpeg", "previews of video wallpapers", "ffmpeg", &[(Family::Void, "ffmpeg6"), (Family::Fedora, "ffmpeg-free")]),
     ("curl", "weather and album covers", "curl", &[]),
-    ("hyprsunset", "night light", "hyprsunset", &[]),
+    ("hyprsunset", "night light", "hyprsunset", &[(Family::Void, ""), (Family::Alpine, "")]),
     ("fastfetch", "system info in the terminal", "fastfetch", &[]),
     ("pactl", "volume changes from other apps", "pulseaudio-utils", &[(Family::Arch, "libpulse"), (Family::Nix, "pulseaudio")]),
     ("brightnessctl", "screen brightness", "brightnessctl", &[]),
@@ -101,12 +102,13 @@ pub fn hyprland() -> Option<String> {
 
 /// The basics (Hyprland, login entry, lock screen, fonts), then the tools.
 pub fn parts() -> (Vec<Part>, Vec<Part>) {
-    let f = family(&distro::this());
+    let d = distro::this();
+    let f = family(&d);
     let there = |dirs: &[&str], file: &str| dirs.iter().any(|d| Path::new(d).join(file).exists());
     let mut basics = vec![];
     let v = hyprland();
     let ok = v.as_deref().is_some_and(new_enough);
-    basics.push(Part { name: "Hyprland".into(), ok, package: if v.is_none() { "hyprland".into() } else { String::new() },
+    basics.push(Part { name: "Hyprland".into(), ok, package: if v.is_none() && ![Family::Void, Family::Alpine, Family::Other].contains(&f) { "hyprland".into() } else { String::new() },
         what: match v { Some(v) if ok => v, Some(v) => format!("{v} is too old: Flakes needs {}.{} or newer", HYPRLAND.0, HYPRLAND.1), None => format!("not installed (Flakes needs {}.{} or newer)", HYPRLAND.0, HYPRLAND.1) } });
     let entry = there(&["/usr/share/wayland-sessions", "/usr/local/share/wayland-sessions", "/run/current-system/sw/share/wayland-sessions"], "hyprland-flakes.desktop");
     let setup = |f: Family| if f == Family::Nix { "missing: programs.flakes.enable = true;" } else { "missing: run flakes-install" };
@@ -115,9 +117,10 @@ pub fn parts() -> (Vec<Part>, Vec<Part>) {
     let (what, ok) = if pam("flakes-lock") { ("knows your password", true) } else if ["login", "system-auth", "common-auth", "base-auth"].iter().any(|s| pam(s)) { ("asks like the login", true) } else { (setup(f), false) };
     basics.push(Part { name: "Lock screen".into(), what: what.into(), ok, package: String::new() });
     let fonts = out("fc-list", &[":", "family"]).unwrap_or_default();
+    let has_font = d.id != "artix"; // not in its repositories
     let inter = fonts.lines().any(|l| l.split(',').any(|n| n == "Inter" || n.starts_with("Inter ")));
     let package = |a: &str, b: &str, c: &str, d: &str| match f { Family::Arch => a, Family::Debian => b, Family::Fedora => c, Family::Nix => "inter", Family::Suse => "inter-fonts", _ => d }.to_string();
-    basics.push(Part { name: "Inter".into(), what: "the font of the shell".into(), ok: inter, package: if inter { String::new() } else { package("inter-font", "fonts-inter", "rsms-inter-fonts", "font-inter") } });
+    basics.push(Part { name: "Inter".into(), what: "the font of the shell".into(), ok: inter, package: if inter || !has_font { String::new() } else { package("inter-font", "fonts-inter", "rsms-inter-fonts", "font-inter") } });
     let nerd = fonts.contains("Nerd Font");
     basics.push(Part { name: "Nerd Font".into(), what: "the icons in fastfetch".into(), ok: nerd, package: if nerd { String::new() } else {
         match f { Family::Arch => "ttf-jetbrains-mono-nerd", Family::Void => "nerd-fonts-symbols-ttf", Family::Alpine => "font-jetbrains-mono-nerd", Family::Suse => "symbols-only-nerd-fonts", Family::Nix => "nerd-fonts.jetbrains-mono", _ => "" }.into() } });
@@ -126,9 +129,13 @@ pub fn parts() -> (Vec<Part>, Vec<Part>) {
 }
 
 /// The command that installs everything that is missing, or "".
-pub fn command(f: Family, parts: &[Part]) -> String {
+pub fn command(d: &Distro, parts: &[Part]) -> String {
     let p: Vec<&str> = parts.iter().filter(|p| !p.ok && !p.package.is_empty()).map(|p| p.package.as_str()).collect();
-    if p.is_empty() { String::new() } else { format!("{} {}", install(f), p.join(" ")) }
+    if p.is_empty() { return String::new(); }
+    // Fedora has no Hyprland of its own: the repository that Hyprland's wiki names
+    let mageia = d.is("mageia");
+    let copr = family(d) == Family::Fedora && !mageia && p.iter().any(|n| n.starts_with("hypr"));
+    format!("{}{}{} {}", if copr { "sudo dnf copr enable lionheartp/Hyprland && " } else { "" }, install(family(d)), if mageia { " --skip-unavailable" } else { "" }, p.join(" "))
 }
 
 /// `flakes doctor`: 0 when Flakes can run here.
@@ -147,7 +154,7 @@ pub fn run() -> i32 {
     println!();
     show(&tools);
     let all: Vec<Part> = basics.iter().chain(&tools).cloned().collect();
-    let cmd = command(family(&d), &all);
+    let cmd = command(&d, &all);
     if !cmd.is_empty() { println!("\nTo add what is missing (each is optional, except Hyprland):\n  {cmd}"); }
     if basics[0].ok && basics[2].ok { 0 } else { 1 }
 }
@@ -175,8 +182,12 @@ mod tests {
     fn what_is_missing() {
         let v = tools(Family::Debian, |t| t != "nmcli" && t != "cava", false);
         assert!(v.iter().all(|p| p.name != "brightnessctl"));
-        assert_eq!(command(Family::Debian, &v), "sudo apt install network-manager cava");
-        assert_eq!(command(Family::Arch, &tools(Family::Arch, |t| t != "bluetoothctl", true)), "sudo pacman -S --needed bluez-utils");
-        assert_eq!(command(Family::Fedora, &tools(Family::Fedora, |_| true, true)), "");
+        assert_eq!(command(&parse("ID=debian"), &v), "sudo apt install network-manager cava");
+        assert_eq!(command(&parse("ID=arch"), &tools(Family::Arch, |t| t != "bluetoothctl", true)), "sudo pacman -S --needed bluez-utils");
+        let night = tools(Family::Fedora, |t| t != "hyprsunset", true);
+        assert_eq!(command(&parse("ID=fedora"), &night), "sudo dnf copr enable lionheartp/Hyprland && sudo dnf install hyprsunset");
+        assert_eq!(command(&parse("ID=mageia\nID_LIKE=\"mandriva fedora\""), &night), "sudo dnf install --skip-unavailable hyprsunset");
+        assert_eq!(command(&parse("ID=void"), &tools(Family::Void, |t| t != "hyprsunset", true)), "");
+        assert_eq!(command(&parse("ID=fedora"), &tools(Family::Fedora, |_| true, true)), "");
     }
 }

@@ -332,7 +332,7 @@ component HBar inherits Rectangle {
                 visible: root.width > 1500px;
                 width: root.width > 1500px ? min(media-label.preferred-width, min(240px, root.width * 0.1)) : 0px;
                 clicked => { BarData.media("play-pause"); }
-                media-label := Label { text: BarData.media-title; color: Theme.subtext; font-size: 12px; }
+                media-label := Label { width: parent.width; text: BarData.media-title; color: Theme.subtext; font-size: 12px; }
             }
         }
         if BarLook.show-tray && BarData.tray.length > 0: HGroup {
