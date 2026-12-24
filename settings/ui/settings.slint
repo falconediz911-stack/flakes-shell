@@ -19,6 +19,7 @@ export struct WidgetRow { kind: string, name: string, desc: string, on: bool }
 export struct PlaceItem { name: string, region: string }
 export struct CursorItem { id: string, name: string, on: bool, seen: bool, arrow: image, hand: image, beam: image, busy: image }
 export struct FoundItem { title: string, page: string }
+export struct LogoItem { id: string, name: string, picture: image, tint: bool, on: bool }
 export struct FetchItem { id: string, name: string, desc: string, on: bool, lines: [TermLine] }
 
 // Everything shown; Rust fills it from ~/.config/flakes/config.toml.
@@ -86,6 +87,12 @@ export global S {
     in property <[Choice]> layouts;
 
     in property <[FoundItem]> results;
+
+    // the logo: your distribution's and the snowflake first, then all of them
+    in property <[LogoItem]> logo-main;
+    in property <[LogoItem]> logos;
+    in property <string> logo-name;
+    in property <string> logo-file;
 
     // fastfetch
     in property <bool> fetch-have: true;
@@ -413,6 +420,43 @@ component BarPage inherits Page {
             EdgePick { horizontal-stretch: 1; kind: "right"; title: "Right"; }
         }
         Row { title: "Thickness"; Range { value: S.look.thickness; minimum: 34; maximum: 64; shown: round(S.look.thickness) + " px"; changed-to(v) => { S.number("thickness", v); } } }
+    }
+    Card {
+        property <string> hovered;
+        title: "Logo";
+        desc: "In the bar, on the system card and on the lock screen. " + (hovered != "" ? hovered : "Now: " + S.logo-name);
+        HorizontalLayout {
+            spacing: 10px;
+            for l in S.logo-main: Pick {
+                horizontal-stretch: 1;
+                height: 92px;
+                title: l.name;
+                on: l.on;
+                clicked => { S.text("logo", l.id); }
+                Rectangle { height: 48px; Image { source: l.picture; width: 38px; height: 38px; image-fit: contain; colorize: l.tint ? Theme.accent : transparent; } }
+            }
+        }
+        Rectangle {
+            property <int> n: max(1, floor(self.width / 46px));
+            height: ceil(S.logos.length / n) * 46px;
+            for l[i] in S.logos: Rectangle {
+                x: mod(i, parent.n) * 46px;
+                y: floor(i / parent.n) * 46px;
+                width: 42px;
+                height: 42px;
+                border-radius: 12px;
+                background: l.on ? Theme.accent.with-alpha(0.2) : logo-ta.has-hover ? Theme.surface2 : transparent;
+                border-width: l.on ? 2px : 0px;
+                border-color: Theme.accent;
+                Image { source: l.picture; width: 24px; height: 24px; image-fit: contain; colorize: l.on || logo-ta.has-hover ? Theme.accent : Theme.text.with-alpha(0.8); }
+                logo-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { S.text("logo", l.id); }
+                    changed has-hover => { hovered = self.has-hover ? l.name : ""; }
+                }
+            }
+        }
+        Row { title: "Your own picture"; desc: "SVG or PNG, in its own colours."; VerticalLayout { alignment: center; Field { width: 300px; value: S.logo-file; placeholder: "~/Pictures/logo.svg"; accepted(t) => { S.text("logo-file", t); } edited(t) => { S.text("logo-file", t); } } } }
     }
     Card {
         title: "What it shows";
@@ -850,7 +894,7 @@ component KeysPage inherits Page {
 
 export component Settings inherits Window {
     title: "Flakes Settings";
-    icon: Icons.nanoos;
+    icon: @image-url("logo.svg");
     preferred-width: 1180px;
     preferred-height: 780px;
     min-width: 900px;
@@ -888,7 +932,7 @@ export component Settings inherits Window {
                         padding-left: 10px;
                         padding-bottom: 12px;
                         spacing: 12px;
-                        Icon { image: Icons.nanoos; tint: Theme.accent; width: 24px; height: 22px; y: 5px; }
+                        Icon { image: Icons.flakes; tint: Theme.accent; width: 26px; height: 26px; y: 3px; }
                         Label { text: "Flakes"; font-size: 18px; font-weight: 800; }
                     }
                     find := Field {

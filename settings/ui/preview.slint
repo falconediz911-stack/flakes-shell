@@ -1,5 +1,5 @@
 // Small drawings of the desktop with the chosen look.
-import { Theme, Icons, Icon, Label } from "../../shell/ui/theme.slint";
+import { Theme, Logo } from "../../shell/ui/theme.slint";
 import { Placed, WidgetItem } from "../../shell/ui/widgets.slint";
 
 export struct Look {
@@ -76,7 +76,7 @@ export component MiniBar inherits Rectangle {
     }
 
     // logo, workspaces, title
-    Icon { image: Icons.nanoos; tint: root.look.accent; width: 0.4 * root.t; height: 0.36 * root.t; x: root.v ? (root.t - self.width) / 2 : root.one ? 0.45 * root.t : 0.32 * root.t; y: root.v ? (root.one ? 0.45 * root.t : 0.32 * root.t) : (root.t - self.height) / 2; }
+    Logo { tint: root.look.accent; width: 0.44 * root.t; height: self.width; x: root.v ? (root.t - self.width) / 2 : root.one ? 0.43 * root.t : 0.3 * root.t; y: root.v ? (root.one ? 0.43 * root.t : 0.3 * root.t) : (root.t - self.height) / 2; }
     for i in 4: Bit {
         v: root.v;
         across: root.t;

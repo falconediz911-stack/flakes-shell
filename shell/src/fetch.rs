@@ -127,12 +127,11 @@ fn with(mut v: Value, k: &str, x: Value) -> Value { v[k] = x; v }
 /// The terminal's 8 colours as dots.
 fn dots() -> String { (1..=7).chain([0]).map(|i| format!("\u{1b}[3{i}m● ")).collect::<String>() + RESET }
 
-/// The Nerd Font icon of a line (the same ones Monolith used, so they look
-/// like what you know).
+/// The Nerd Font icon of a line.
 fn icon(kind: &str) -> &'static str {
     match kind {
         "title" | "user" => "\u{f007}",
-        "os" => distro_icon(&std::fs::read_to_string("/etc/os-release").unwrap_or_default()),
+        "os" => distro_sign(),
         "kernel" => "\u{f17c}", "host" => "\u{f108}", "uptime" => "\u{f0150}", "packages" => "\u{f03d6}",
         "shell" => "\u{f120}", "wm" => "\u{f2d0}", "de" | "desktop" => "\u{f056e}", "terminal" => "\u{e795}",
         "font" | "terminalfont" => "\u{f031}", "display" => "\u{f0379}", "theme" | "wmtheme" => "\u{f1fc}", "icons" => "\u{f03e}",
@@ -143,10 +142,19 @@ fn icon(kind: &str) -> &'static str {
     }
 }
 
-/// The snowflake of NixOS, the Arch logo for Arch and its family, else Tux.
-fn distro_icon(os_release: &str) -> &'static str {
-    let is = |name: &str| os_release.lines().any(|l| (l.starts_with("ID=") || l.starts_with("ID_LIKE=")) && l.contains(name));
-    if is("nixos") { "\u{f313}" } else if is("arch") { "\u{f303}" } else { "\u{f17c}" }
+/// How many graphics cards there are.
+fn gpus() -> usize {
+    std::fs::read_dir("/sys/class/drm").map(|r| r.flatten().filter(|e| {
+        let n = e.file_name().to_string_lossy().into_owned();
+        // card0, not its outputs (card0-DP-1)
+        n.strip_prefix("card").is_some_and(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit()))
+    }).count()).unwrap_or(0)
+}
+
+/// The logo of the distribution, as a letter of the font.
+fn distro_sign() -> &'static str {
+    static SIGN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SIGN.get_or_init(|| crate::logo::glyph(&crate::distro::this()).to_string())
 }
 
 /// How the lines of a look are written: its colours, and icons or not.
@@ -259,8 +267,8 @@ fn modules(preset: &str, ink: &Ink, icons: bool) -> Vec<Value> {
                 row("uptime", "uptime", "formatted"),
                 line("├", "┤"),
                 row("cpu", "cpu", "name"),
-                // the card you play on, not the one in the processor
-                with(row("gpu", "gpu", "name"), "hideType", json!("integrated")),
+                // with two, the graphics card and not the one in the processor
+                if gpus() > 1 { with(row("gpu", "gpu", "name"), "hideType", json!("integrated")) } else { row("gpu", "gpu", "name") },
                 cmd("memory", "memory", "free -b | awk 'NR==2{printf \"%.1f GiB / %.1f GiB\",$3/1073741824,$2/1073741824}'"),
                 cmd("disk", "disk", "df -h / | awk 'NR==2{print $3\" / \"$2\" (\"$5\")\"}'"),
                 row("packages", "pkgs", "all"),
@@ -459,12 +467,6 @@ mod tests {
             n += 1;
         }
         n
-    }
-    #[test]
-    fn distro_icons() {
-        assert_eq!(distro_icon("NAME=NixOS\nID=nixos\n"), "\u{f313}");
-        assert_eq!(distro_icon("ID=nanoos\nID_LIKE=arch\n"), "\u{f303}");
-        assert_eq!(distro_icon("ID=debian\n"), "\u{f17c}");
     }
     #[test]
     fn the_box_closes() {

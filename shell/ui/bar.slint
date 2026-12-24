@@ -1,4 +1,4 @@
-import { Theme, Icons, Icon, Label, Glass, IconButton } from "theme.slint";
+import { Theme, Icons, Icon, Logo, Label, Glass, IconButton } from "theme.slint";
 import { WeatherIcon } from "widgets.slint";
 
 export struct Workspace { id: int, active: bool, occupied: bool, urgent: bool }
@@ -136,7 +136,7 @@ component VGroup inherits Rectangle {
 
 component Launch inherits Chip {
     clicked => { BarData.launcher(); }
-    Icon { image: Icons.nanoos; tint: Theme.accent; width: 18px; height: 16px; }
+    Logo { width: 20px; height: 20px; }
 }
 
 component WsDot inherits Rectangle {

@@ -6,6 +6,12 @@ mod pam;
 #[path = "../../shell/src/config.rs"]
 #[allow(dead_code)]
 mod config;
+#[path = "../../shell/src/distro.rs"]
+#[allow(dead_code)]
+mod distro;
+#[path = "../../shell/src/logo.rs"]
+#[allow(dead_code)]
+mod logo;
 #[path = "../../shell/src/digits.rs"]
 #[allow(dead_code)]
 mod digits;
@@ -31,7 +37,38 @@ fn strftime(fmt: &str) -> String {
 
 fn home() -> PathBuf { PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/root".into())) }
 
-fn user() -> String { std::env::var("USER").unwrap_or_else(|_| "user".into()) }
+/// Who is locked out: the owner of this session, whatever $USER says.
+fn user() -> String {
+    unsafe {
+        let p = libc::getpwuid(libc::getuid());
+        if !p.is_null() && !(*p).pw_name.is_null() { return std::ffi::CStr::from_ptr((*p).pw_name).to_string_lossy().into_owned(); }
+    }
+    std::env::var("USER").unwrap_or_else(|_| "user".into())
+}
+
+/// `flakes-lock --check`: tries your password like the lock screen does,
+/// without locking anything.
+fn try_password() -> i32 {
+    let Some(service) = pam::service() else {
+        println!("✖ There is no PAM service to check a password with. Run flakes-install.");
+        return 1;
+    };
+    let u = user();
+    let mut old: libc::termios = unsafe { std::mem::zeroed() };
+    let tty = unsafe { libc::isatty(0) == 1 && libc::tcgetattr(0, &mut old) == 0 };
+    if tty {
+        eprint!("Password of {u} (nothing is locked, this only tries it): ");
+        let mut quiet = old;
+        quiet.c_lflag &= !libc::ECHO;
+        unsafe { libc::tcsetattr(0, libc::TCSANOW, &quiet); }
+    }
+    let mut pw = String::new();
+    let read = std::io::stdin().read_line(&mut pw);
+    if tty { unsafe { libc::tcsetattr(0, libc::TCSANOW, &old); } eprintln!(); }
+    let ok = read.is_ok() && pam::check(&u, pw.trim_end_matches(['\n', '\r']));
+    println!("{}", if ok { format!("✔ The lock screen takes this password (PAM service: {service}).") } else { format!("✖ Not accepted (PAM service: {service}).") });
+    if ok { 0 } else { 1 }
+}
 
 fn display_name(u: &str) -> String {
     std::fs::read_to_string("/etc/passwd").ok()
@@ -88,6 +125,17 @@ fn tick(s: &LockScreen, cfg: &config::Config) {
 }
 
 fn main() {
+    match std::env::args().nth(1).as_deref() {
+        None => {}
+        Some("--check") => std::process::exit(try_password()),
+        Some(a) => { println!("flakes-lock            locks the screen\nflakes-lock --check    tries your password without locking"); std::process::exit(if a == "-h" || a == "--help" { 0 } else { 2 }); }
+    }
+    if pam::service().is_none() {
+        let what = "The screen was not locked: there is no PAM service to unlock it with. Run flakes-install.";
+        eprintln!("flakes-lock: {what}");
+        let _ = std::process::Command::new("notify-send").args(["Flakes", what]).status();
+        std::process::exit(1);
+    }
     if let Err(e) = fw::init() { eprintln!("flakes-lock: {e}"); std::process::exit(1); }
     let outs = fw::outputs();
     // snapshots first, while the desktop is still visible
@@ -113,6 +161,9 @@ fn main() {
         }
         s.set_user(name.clone().into());
         if let Some(a) = &av { s.set_avatar(a.clone()); s.set_has_avatar(true); }
+        let (logo, tint) = logo::image(&cfg.logo);
+        s.set_logo(logo);
+        s.set_logo_tint(tint);
         s.set_accent(accent);
         s.set_base(base);
         s.set_main(i == 0);

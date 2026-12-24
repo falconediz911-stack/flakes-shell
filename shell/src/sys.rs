@@ -311,15 +311,35 @@ pub fn uptime() -> String {
     if d > 0 { format!("{d}d {h}h {m}m") } else if h > 0 { format!("{h}h {m}m") } else { format!("{m} min") }
 }
 
+/// Installed packages, whatever installs them here: "1662 (pacman), 20 (flatpak)".
 pub fn packages() -> String {
-    let mut v = vec![];
-    let mut add = |n: usize, from: &str| if n > 0 { v.push(format!("{n} ({from})")) };
-    add(std::fs::read_dir("/var/lib/pacman/local").map(|r| r.count().saturating_sub(1)).unwrap_or(0), "pacman");
-    if crate::config::nixos() {
-        add(out("nix-store", &["--query", "--requisites", "/run/current-system/sw"]).map(|s| s.lines().count()).unwrap_or(0), "nix");
-    }
-    add(out("flatpak", &["list", "--app", "--columns=application"]).map(|s| s.lines().count()).unwrap_or(0), "flatpak");
-    v.join(", ")
+    let entries = |dir: &str| std::fs::read_dir(dir).map(|r| r.flatten().filter(|e| e.path().is_dir()).count()).unwrap_or(0);
+    let lines = |cmd: &str, args: &[&str]| if have(cmd) { out(cmd, args).map(|s| s.lines().filter(|l| !l.trim().is_empty()).count()).unwrap_or(0) } else { 0 };
+    let text = |file: &str| std::fs::read_to_string(file).unwrap_or_default();
+    // from their own files where that is quick, else by asking
+    let counts = [
+        (entries("/var/lib/pacman/local"), "pacman"),
+        (dpkg(&text("/var/lib/dpkg/status")), "dpkg"),
+        (if std::path::Path::new("/var/lib/dpkg/status").exists() { 0 } else { lines("rpm", &["-qa"]) }, "rpm"),
+        (lines("xbps-query", &["-l"]), "xbps"),
+        (["/lib/apk/db/installed", "/usr/lib/apk/db/installed"].iter().map(|f| text(f).lines().filter(|l| l.starts_with("P:")).count()).max().unwrap_or(0), "apk"),
+        (std::fs::read_dir("/var/db/pkg").map(|r| r.flatten().map(|c| entries(&c.path().to_string_lossy())).sum()).unwrap_or(0), "portage"),
+        (entries("/var/lib/eopkg/package"), "eopkg"),
+        (if crate::config::nixos() { lines("nix-store", &["--query", "--requisites", "/run/current-system/sw"]) } else { 0 }, "nix"),
+        (entries("/var/lib/snapd/snap").max(entries("/snap")).saturating_sub(1), "snap"),
+        (lines("flatpak", &["list", "--app", "--columns=application"]), "flatpak"),
+    ];
+    counts.iter().filter(|c| c.0 > 0).map(|(n, from)| format!("{n} ({from})")).collect::<Vec<_>>().join(", ")
+}
+
+/// Debian's package list: the ones that are really installed.
+fn dpkg(status: &str) -> usize { status.lines().filter(|l| l.starts_with("Status:") && l.ends_with(" installed")).count() }
+
+/// "suspend", "reboot" or "poweroff": systemd, or elogind's loginctl where
+/// there is no systemd (Void, Alpine, Artix, Gentoo with OpenRC).
+pub fn power(what: &str) {
+    let systemd = std::path::Path::new("/run/systemd/system").exists();
+    if !systemd && have("loginctl") { spawn("loginctl", &[what]); } else { spawn("systemctl", &[what]); }
 }
 
 pub struct Stats { prev: (u64, u64) }
@@ -373,6 +393,12 @@ mod tests {
         assert_eq!(m.artist, "Band");
         assert_eq!(percent_decode("/tmp/a%20b.png"), "/tmp/a b.png");
         assert!(!parse_media("").has);
+    }
+    #[test]
+    fn debian_packages() {
+        let s = "Package: a\nStatus: install ok installed\n\nPackage: b\nStatus: deinstall ok config-files\n\nPackage: c\nStatus: hold ok installed\n";
+        assert_eq!(dpkg(s), 2);
+        assert_eq!(dpkg(""), 0);
     }
     #[test]
     fn profiles_cycle() {

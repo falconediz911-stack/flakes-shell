@@ -5,11 +5,16 @@
 //!                                (the first login into "Hyprland (Flakes)")
 //!   flakes-install --update-user the keybinds of an updated Flakes (every
 //!                                later login)
+//!   flakes-install --system      the system part only: login entry and lock
+//!                                screen password check (asks for root)
 //!   flakes-install --uninstall   takes the Flakes setup away again
 
 #[path = "../../shell/src/config.rs"]
 #[allow(dead_code)]
 mod config;
+#[path = "../../shell/src/distro.rs"]
+#[allow(dead_code)]
+mod distro;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -57,7 +62,11 @@ fn out(cmd: &str, args: &[&str]) -> Option<String> {
 
 // ------------------------------------------------------------ what we find
 
+/// The first Hyprland with the Lua config, which Flakes is made of.
+const HYPRLAND: (u32, u32) = (0, 55);
+
 struct Found {
+    distro: distro::Distro,
     hyprland: Option<String>,
     flakes: bool,
     monolith: bool,
@@ -83,6 +92,7 @@ fn look() -> Found {
     }
     walk(&dir, 2, &mut pictures, &mut videos);
     Found {
+        distro: distro::this(),
         hyprland,
         flakes: have("flakes") && have("flakes-wall"),
         monolith: home().join(".config/hypr/monolith/init.lua").exists() || home().join(".local/share/monolith").exists(),
@@ -115,7 +125,7 @@ impl Step {
             Step::CopyMonolith => "Your monitors, keyboard and cursor",
             Step::FlakesLua => "The Flakes Hyprland config",
             Step::Config => "Your preset",
-            Step::System => "Login entry, lock screen password check, pacman hook",
+            Step::System => "Login entry and the lock screen's password check",
             Step::HidePlain => "Hide the plain Hyprland login entries",
             Step::LoginTheme => "NanoOS login screen",
             Step::MonolithEntry => "\"Hyprland (Monolith)\" login entry",
@@ -132,8 +142,8 @@ fn steps(o: &Opts, f: &Found) -> Vec<Step> {
     if needs_system() { v.push(Step::System); }
     // on NixOS, /usr and the login screen are the system configuration's
     if !config::nixos() {
-        if o.hide_plain { v.push(Step::HidePlain); }
-        if o.login_theme { v.push(Step::LoginTheme); }
+        if o.hide_plain && pacman() { v.push(Step::HidePlain); }
+        if o.login_theme && f.distro.id == "nanoos" { v.push(Step::LoginTheme); }
         if o.monolith_entry && f.monolith { v.push(Step::MonolithEntry); }
     }
     v
@@ -149,19 +159,44 @@ fn session_text() -> String {
     format!("[Desktop Entry]\nName=Hyprland (Flakes)\nComment=Hyprland with Flakes (installed by flakes-install)\nExec={}\nType=Application\nDesktopNames=Hyprland\nKeywords=tiling;wayland;compositor;flakes;\n", session_exec())
 }
 
+/// Login screens look here; /usr is read-only on Fedora Atomic, Bazzite,
+/// SteamOS and openSUSE's immutable ones, /usr/local is not.
+const SESSIONS: [&str; 2] = ["/usr/share/wayland-sessions", "/usr/local/share/wayland-sessions"];
+
 fn needs_system() -> bool {
     // NixOS: programs.flakes.enable in the NixOS module does this part
     if config::nixos() { return false; }
-    let cur = std::fs::read_to_string("/usr/share/wayland-sessions/hyprland-flakes.desktop").unwrap_or_default();
+    let entry = |d: &str| std::fs::read_to_string(Path::new(d).join("hyprland-flakes.desktop")).unwrap_or_default();
     // a package ships them; else they must match this install
-    !(cur.contains("Exec=flakes-session") || cur == session_text())
+    !SESSIONS.iter().map(|d| entry(d)).any(|e| e.contains("Exec=flakes-session") || e == session_text())
         || !Path::new("/etc/pam.d/flakes-lock").exists()
-        || !Path::new("/usr/lib/flakes/hide-sessions").exists()
+}
+
+fn pacman() -> bool { Path::new("/usr/share/libalpm/hooks").is_dir() && have("pacman") }
+
+/// The lock screen asks what the login on a console asks, or what this
+/// distribution calls its shared password check.
+fn pam_text(there: impl Fn(&str) -> bool) -> String {
+    let base = ["login", "system-auth", "common-auth", "base-auth"].into_iter().find(|s| there(s)).unwrap_or("login");
+    // Debian and openSUSE split it in two
+    let account = if base == "common-auth" { "common-account" } else if base == "base-auth" { "base-account" } else { base };
+    format!("#%PAM-1.0\n# Flakes lock screen: the same password check as logging in.\nauth include {base}\naccount include {account}\n")
+}
+
+fn pam_has(service: &str) -> bool { ["/etc/pam.d", "/usr/lib/pam.d", "/usr/etc/pam.d"].iter().any(|d| Path::new(d).join(service).exists()) }
+
+/// What becomes root here: nothing (it is), sudo, doas or systemd's run0.
+fn root_with() -> Option<Vec<&'static str>> {
+    if out("id", &["-u"]).is_some_and(|u| u.trim() == "0") { return Some(vec![]); }
+    ["sudo", "doas", "run0"].into_iter().find(|c| have(c)).map(|c| vec![c])
 }
 
 fn sudo(script: &str) -> Result<(), String> {
-    let ok = Command::new("sudo").args(["sh", "-c", script]).stdin(Stdio::null()).status().map_err(|e| e.to_string())?.success();
-    if ok { Ok(()) } else { Err("sudo failed".into()) }
+    let Some(mut cmd) = root_with() else { return Err("there is no sudo, doas or run0".into()) };
+    let with = cmd.first().copied().unwrap_or("sh");
+    cmd.extend(["sh", "-c", script]);
+    let ok = Command::new(cmd[0]).args(&cmd[1..]).stdin(if with == "sudo" { Stdio::null() } else { Stdio::inherit() }).status().map_err(|e| e.to_string())?.success();
+    if ok { Ok(()) } else { Err(format!("{with} failed")) }
 }
 
 /// hyprland.lua with Monolith's line swapped for Flakes'.
@@ -240,16 +275,19 @@ fn run_step(s: &Step, o: &Opts) -> Result<String, String> {
             Ok(cfg.preset.clone())
         }
         Step::System => {
-            let tmp = std::env::temp_dir().join(format!("flakes-session-{}.desktop", std::process::id()));
-            std::fs::write(&tmp, session_text()).map_err(|e| e.to_string())?;
-            let q = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "'\\''"));
-            let r = sudo(&format!(
-                "install -Dm644 {} /usr/share/wayland-sessions/hyprland-flakes.desktop && install -Dm644 {} /etc/pam.d/flakes-lock \
-                 && install -Dm755 {} /usr/lib/flakes/hide-sessions && install -Dm644 {} /usr/share/libalpm/hooks/90-flakes-hide-hyprland.hook \
-                 && mkdir -p /etc/flakes && touch /etc/flakes/installed-by-flakes-install",
-                q(&tmp), q(&d.join("pam/flakes-lock")), q(&d.join("bin/hide-sessions")), q(&d.join("hooks/90-flakes-hide-hyprland.hook"))));
-            let _ = std::fs::remove_file(&tmp);
-            r.map(|_| "Hyprland (Flakes) at the login screen".into())
+            let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+            let f = |p: &str| q(&d.join(p).display().to_string());
+            let mut script = format!(
+                "set -e; D={}; [ -w /usr/share ] || D={}; mkdir -p \"$D\" /etc/pam.d /etc/flakes; \
+                 printf %s {} > \"$D/hyprland-flakes.desktop\"; printf %s {} > /etc/pam.d/flakes-lock; \
+                 chmod 644 \"$D/hyprland-flakes.desktop\" /etc/pam.d/flakes-lock; touch /etc/flakes/installed-by-flakes-install",
+                SESSIONS[0], SESSIONS[1], q(&session_text()), q(&pam_text(pam_has)));
+            // keeps the plain Hyprland entries hidden after updates, if you want that
+            if pacman() {
+                script += &format!("; install -Dm755 {} /usr/lib/flakes/hide-sessions; install -Dm644 {} /usr/share/libalpm/hooks/90-flakes-hide-hyprland.hook",
+                    f("bin/hide-sessions"), f("hooks/90-flakes-hide-hyprland.hook"));
+            }
+            sudo(&script).map(|_| "\"Hyprland (Flakes)\" on the login screen".into())
         }
         Step::HidePlain => sudo("mkdir -p /etc/flakes && touch /etc/flakes/hide-hyprland && /usr/lib/flakes/hide-sessions").map(|_| "done".into()),
         Step::LoginTheme => sudo("mkdir -p /etc/sddm.conf.d && printf '# Flakes: the NanoOS login screen (flakes-install)\\n[Theme]\\nCurrent=breeze\\nCursorTheme=breeze_cursors\\n' > /etc/sddm.conf.d/20-flakes.conf \
@@ -316,8 +354,9 @@ impl App {
         vec![
             ("Use my Hyprland settings (hyprland.lua, without Monolith's line)".into(), self.opts.use_mine, f.hypr_lua),
             ("Copy my monitors, keyboard and cursor from Monolith".into(), self.opts.copy_monolith, f.monolith),
-            ("Hide the plain \"Hyprland\" login entries".into(), self.opts.hide_plain, !config::nixos()),
-            ("NanoOS login screen theme".into(), self.opts.login_theme, !config::nixos()),
+            // a pacman hook keeps them hidden; elsewhere an update would bring them back
+            ("Hide the plain \"Hyprland\" login entries".into(), self.opts.hide_plain && pacman(), pacman()),
+            ("NanoOS login screen theme".into(), self.opts.login_theme && f.distro.id == "nanoos", f.distro.id == "nanoos"),
             ("Keep a \"Hyprland (Monolith)\" login entry".into(), self.opts.monolith_entry, f.monolith && !config::nixos()),
             (format!("Preset  ◀ {pname} ▶"), true, true),
         ]
@@ -346,10 +385,12 @@ impl App {
                 let fd = &self.found;
                 let mut lines = vec![
                     Line::from(""),
-                    check(fd.hyprland.is_some(), fd.hyprland.clone().unwrap_or_else(|| "Hyprland".into()), if fd.hyprland.is_some() { "" } else { "install hyprland first" }),
+                    check(true, fd.distro.name.clone(), &if fd.distro.like.is_empty() { String::new() } else { format!("based on {}", fd.distro.like.join(", ")) }),
+                    check(new_enough(fd.hyprland.as_deref()), fd.hyprland.clone().unwrap_or_else(|| "Hyprland".into()),
+                        if new_enough(fd.hyprland.as_deref()) { "" } else if fd.hyprland.is_some() { "Flakes needs 0.55 or newer: see the README for this system" } else { "install Hyprland 0.55 or newer first" }),
                     check(fd.flakes, "Flakes is installed".into(), if fd.flakes { "flakes, flakes-wall, flakes-lock" } else if config::nixos() { "programs.flakes.enable = true;" } else { "run ./install.sh" }),
                     check(true, if fd.monolith { "Monolith found".into() } else { "No other shell found".into() }, if fd.monolith { "it stays, with its own login entry" } else { "" }),
-                    check(true, format!("Your wallpapers: {} pictures, {} videos", fd.pictures, fd.videos), "they show up next to the NanoOS ones"),
+                    check(true, format!("Your wallpapers: {} pictures, {} videos", fd.pictures, fd.videos), "they show up next to the ones of Flakes"),
                 ];
                 if fd.configured { lines.push(check(true, "Flakes is already set up".into(), "running this again refreshes it")); }
                 if config::nixos() {
@@ -401,7 +442,7 @@ impl App {
                     let failed = self.results.iter().any(|r| matches!(r, Some(Err(_))));
                     all.extend([Line::from(""), Line::from(Span::styled(if failed { "  Some steps failed; the rest is set up." } else { "  All set! ❄" }, Style::default().fg(if failed { BAD } else { GOOD }).add_modifier(Modifier::BOLD))),
                         Line::from("  Log out and pick \"Hyprland (Flakes)\" at the login screen."),
-                        Line::from(Span::styled("  SUPER + Space opens apps, SUPER + W wallpapers, SUPER + R shows off.", Style::default().fg(DIM)))]);
+                        Line::from(Span::styled("  SUPER + Space opens apps, SUPER + U the settings, SUPER + W wallpapers.", Style::default().fg(DIM)))]);
                 }
                 f.render_widget(Paragraph::new(all).block(panel(if self.screen == Screen::Done { "Done" } else { "Setting up" })), list);
                 let done = self.results.iter().filter(|r| r.is_some()).count();
@@ -432,8 +473,23 @@ fn interactive() -> std::io::Result<()> {
             if step.root() && !app.plan[..app.current].iter().any(Step::root) {
                 // sudo asks for the password in the plain terminal
                 ratatui::restore();
-                println!("\n  Flakes needs your password for the login screen parts:");
-                let ok = Command::new("sudo").arg("-v").status().is_ok_and(|s| s.success());
+                let with = root_with();
+                let ok = match with.as_deref() {
+                    Some([]) => true,
+                    Some(["sudo"]) => {
+                        println!("\n  Flakes needs your password for the login screen parts:");
+                        Command::new("sudo").arg("-v").status().is_ok_and(|s| s.success())
+                    }
+                    // they ask each time: out here, where you can see it
+                    Some(_) => {
+                        for i in app.current..app.plan.len() {
+                            let s = app.plan[i].clone();
+                            if s.root() { println!("\n  {}:", s.title()); app.results[i] = Some(run_step(&s, &app.opts)); }
+                        }
+                        true
+                    }
+                    None => false,
+                };
                 term = ratatui::init();
                 if !ok {
                     for i in app.current..app.plan.len() { if app.plan[i].root() { app.results[i] = Some(Err("needs your password".into())); } }
@@ -485,6 +541,21 @@ fn setup_user() -> std::io::Result<()> {
     Ok(())
 }
 
+fn system() -> std::io::Result<()> {
+    if config::nixos() { println!("On NixOS this part is programs.flakes.enable = true; in your configuration."); return Ok(()); }
+    match run_step(&Step::System, &new_app().opts) {
+        Ok(n) => { println!("✔ {}: {n}", Step::System.title()); Ok(()) }
+        Err(e) => Err(std::io::Error::other(e)),
+    }
+}
+
+/// Is this Hyprland ("Hyprland 0.57.2") one that Flakes can run on?
+fn new_enough(version: Option<&str>) -> bool {
+    let Some(v) = version.and_then(|v| v.split_whitespace().find(|w| w.starts_with(|c: char| c.is_ascii_digit()))) else { return false };
+    let mut n = v.split(|c: char| !c.is_ascii_digit()).map(|x| x.parse::<u32>().unwrap_or(0));
+    (n.next().unwrap_or(0), n.next().unwrap_or(0)) >= HYPRLAND
+}
+
 /// Every later login: the keybinds of the Flakes that is installed now, if
 /// they changed (my-keys.lua is yours and stays).
 fn update_user() -> std::io::Result<()> {
@@ -503,7 +574,7 @@ fn uninstall() -> std::io::Result<()> {
     println!("✔ removed ~/.config/hypr/flakes.lua and flakes/init.lua (flakes/my-keys.lua stays)");
     match sudo("rm -f /etc/flakes/hide-hyprland /etc/sddm.conf.d/20-flakes.conf; [ -x /usr/lib/flakes/hide-sessions ] && /usr/lib/flakes/hide-sessions --undo; \
                 if grep -q flakes-install /usr/share/wayland-sessions/hyprland-monolith.desktop 2>/dev/null; then rm -f /usr/share/wayland-sessions/hyprland-monolith.desktop; fi; \
-                if [ -e /etc/flakes/installed-by-flakes-install ]; then rm -f /usr/share/wayland-sessions/hyprland-flakes.desktop /etc/pam.d/flakes-lock /usr/lib/flakes/hide-sessions /usr/share/libalpm/hooks/90-flakes-hide-hyprland.hook /etc/flakes/installed-by-flakes-install; rmdir /usr/lib/flakes /etc/flakes 2>/dev/null; fi; true") {
+                if [ -e /etc/flakes/installed-by-flakes-install ]; then rm -f /usr/share/wayland-sessions/hyprland-flakes.desktop /usr/local/share/wayland-sessions/hyprland-flakes.desktop /etc/pam.d/flakes-lock /usr/lib/flakes/hide-sessions /usr/share/libalpm/hooks/90-flakes-hide-hyprland.hook /etc/flakes/installed-by-flakes-install; rmdir /usr/lib/flakes /etc/flakes 2>/dev/null; fi; true") {
         Ok(()) => println!("✔ the login screen is back as it was"),
         Err(e) => eprintln!("✖ login screen: {e}"),
     }
@@ -532,10 +603,11 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let r = match a.first().map(String::as_str) {
         Some("--setup-user") => setup_user(),
+        Some("--system") => system(),
         Some("--update-user") => update_user(),
         Some("--uninstall") => uninstall(),
         Some("--preview") => { preview(a.get(1).map(String::as_str).unwrap_or("welcome")); Ok(()) }
-        Some("-h") | Some("--help") => { println!("flakes-install [--setup-user | --update-user | --uninstall]"); Ok(()) }
+        Some("-h") | Some("--help") => { println!("flakes-install [--setup-user | --update-user | --system | --uninstall]"); Ok(()) }
         _ => interactive(),
     };
     if let Err(e) = r { eprintln!("flakes-install: {e}"); std::process::exit(1); }
@@ -549,5 +621,20 @@ mod tests {
         let o = super::flakes_from_mine(t);
         assert!(o.contains("require(\"flakes/init\")") && !o.contains("monolith/init") && o.contains("hyprland-gui"));
         assert!(super::flakes_from_mine("hl.config({})\n").ends_with("require(\"flakes/init\")\n"));
+    }
+    #[test]
+    fn hyprland_versions() {
+        for (v, ok) in [("Hyprland 0.57.2", true), ("Hyprland 0.55.0", true), ("Hyprland v1.0", false), ("Hyprland 1.2.0", true), ("Hyprland 0.54.3", false), ("0.9", false), ("Hyprland", false)] {
+            assert_eq!(super::new_enough(Some(v)), ok, "{v}");
+        }
+        assert!(!super::new_enough(None));
+    }
+    #[test]
+    fn password_services() {
+        assert!(super::pam_text(|_| true).contains("auth include login\naccount include login\n"));
+        // a Debian without the login service, Alpine, and nothing at all
+        assert!(super::pam_text(|s| s == "common-auth").contains("auth include common-auth\naccount include common-account\n"));
+        assert!(super::pam_text(|s| s == "base-auth").contains("account include base-account\n"));
+        assert!(super::pam_text(|_| false).contains("auth include login\n"));
     }
 }

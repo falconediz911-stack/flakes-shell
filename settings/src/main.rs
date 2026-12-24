@@ -29,6 +29,12 @@ mod weather;
 #[allow(dead_code)]
 mod desk;
 mod cursor;
+#[path = "../../shell/src/distro.rs"]
+#[allow(dead_code)]
+mod distro;
+#[path = "../../shell/src/logo.rs"]
+#[allow(dead_code)]
+mod logo;
 #[path = "../../shell/src/fetch.rs"]
 #[allow(dead_code)]
 mod fetch;
@@ -82,7 +88,7 @@ const INDEX: &[(&str, &str, &str)] = &[
     ("Animation speed", "Look", "slow fast dreamy snappy"), ("Font", "Look", "text typeface letters"), ("Save this look", "Look", "preset own"),
     ("Accent colour", "Colours", "color picker hex highlight"), ("Second accent", "Colours", "color gradient"), ("Panel colour", "Colours", "color background base dark"),
     ("Follow the wallpaper", "Colours", "color automatic"), ("Colour schemes", "Colours", "color ice ocean forest ember mono"),
-    ("Bar style", "Bar", "full floating islands pills dynamic island"), ("Bar position", "Bar", "top bottom left right side vertical"), ("Bar thickness", "Bar", "height width size"),
+    ("Bar style", "Bar", "full floating islands pills dynamic island"), ("Bar position", "Bar", "top bottom left right side vertical"), ("Bar thickness", "Bar", "height width size"), ("Logo", "Bar", "distro distribution icon arch cachyos fedora debian picture own launcher"),
     ("Window title", "Bar", "app name"), ("24-hour clock", "Bar", "time am pm 12"), ("Workspace numbers", "Bar", "dots"), ("Tray icons", "Bar", "background apps"), ("Music in the bar", "Bar", "visualizer media"),
     ("Weather in the bar", "Bar", "temperature"), ("Search field in the bar", "Bar", "launcher"),
     ("Dock behaviour", "Dock", "hide autohide always off"), ("Dock icon size", "Dock", "big small"), ("Pinned apps", "Dock", "pin unpin favourites order"),
@@ -165,6 +171,8 @@ struct App {
     cursors: RefCell<Vec<(String, Vec<Image>)>>,
     user: RefCell<String>,
     term: RefCell<term::Colors>,
+    logo_main: Rc<VecModel<LogoItem>>,
+    logos: Rc<VecModel<LogoItem>>,
     fetch_gen: Cell<u64>,
     fetch_timer: Timer,
 }
@@ -251,6 +259,9 @@ impl App {
         t.set_accent2(p.accent2.color());
         t.set_on_accent(p.on_accent.color());
         if !c.look.font.is_empty() { t.set_font(s(&c.look.font)); }
+        let (logo, tint) = logo::image(&c.logo);
+        t.set_logo(logo);
+        t.set_logo_tint(tint);
 
         let g = self.ui.global::<S>();
         g.set_look(self.look(&c));
@@ -282,6 +293,7 @@ impl App {
         g.set_more_dirs(model(folders().into_iter().filter(|d| !c.wallpaper.dirs.contains(d)).map(s).collect()));
 
         self.refresh_widgets(&c);
+        self.refresh_logos(&c);
         let opts = |list: &[(&str, &str)], cur: &str| model(list.iter().map(|(i, n)| Choice { id: s(i), name: s(n), on: *i == cur }).collect());
         g.set_bar_search(c.bar.search);
         g.set_bar_weather(c.bar.weather);
@@ -406,6 +418,22 @@ impl App {
                 }).collect()));
             });
         });
+    }
+
+    /// The logos to pick from: drawn once, then only the ring moves.
+    fn refresh_logos(&self, c: &Config) {
+        let g = self.ui.global::<S>();
+        let item = |id: &str, name: String| { let (picture, tint) = logo::image(id); LogoItem { id: s(id), name: s(name), picture, tint, on: c.logo == id } };
+        let own = c.logo.starts_with('/') || c.logo.starts_with('~');
+        let mut main = vec![item("", format!("Your distro ({})", distro::this().name)), item("flakes", "Flakes".into()), item("linux", "Tux".into())];
+        if own { main.push(item(&c.logo, "Your picture".into())); }
+        desk::sync(&self.logo_main, main);
+        if self.logos.row_count() == 0 { self.logos.set_vec(logo::all().into_iter().map(|(id, n)| item(&id, n)).collect::<Vec<_>>()); }
+        for i in 0..self.logos.row_count() {
+            if let Some(mut l) = self.logos.row_data(i) { let on = l.id == c.logo.as_str(); if l.on != on { l.on = on; self.logos.set_row_data(i, l); } }
+        }
+        g.set_logo_name(s(logo::name_of(&c.logo)));
+        if own || g.get_logo_file().is_empty() { g.set_logo_file(s(if own { &c.logo } else { "" })); }
     }
 
     /// The widgets page: the list, and the options of the picked one.
@@ -694,6 +722,9 @@ impl App {
             a.set(|c| match k.as_str() {
                 "w-style" => c.widgets.edit(&pick, |w| w.style = v), "w-back" => c.widgets.edit(&pick, |w| w.back = v), "w-ink" => c.widgets.edit(&pick, |w| w.color = v),
                 "fetch-logo" => c.fastfetch.logo = v,
+                "logo" => c.logo = v,
+                // once it is a picture that is there
+                "logo-file" => if v.trim().is_empty() { if c.logo.starts_with(['/', '~']) { c.logo = String::new(); } } else if config::expand(v.trim()).is_file() { c.logo = v.trim().into(); },
                 "cursor" => c.cursor.theme = v, "anim" => { c.windows.take_over(hypr::option); c.windows.anim = v } "layout" => { c.windows.take_over(hypr::option); c.windows.layout = v }
                 "style" => c.bar.style = v, "edge" => c.bar.position = v, "dock" => c.dock.mode = v,
                 // an empty command would leave the key dead
@@ -822,7 +853,7 @@ fn main() -> Result<(), slint::PlatformError> {
         wall: RefCell::new(String::new()), thumbs: RefCell::new(HashMap::new()), walls: walls.clone(), wall_gen: Cell::new(0),
         colors: Cell::new(theme::wallpaper_palette()), own: RefCell::new(own_windows()),
         items: Rc::new(VecModel::from(desk::items(&cfg.widgets))), weather: RefCell::new(None), places: RefCell::new(vec![]), place_gen: Cell::new(0), place_timer: Timer::default(),
-        cursors: RefCell::new(vec![]), user: RefCell::new(String::new()), term: RefCell::new(term::kitty()), fetch_gen: Cell::new(0), fetch_timer: Timer::default(),
+        cursors: RefCell::new(vec![]), user: RefCell::new(String::new()), term: RefCell::new(term::kitty()), logo_main: Rc::new(VecModel::default()), logos: Rc::new(VecModel::default()), fetch_gen: Cell::new(0), fetch_timer: Timer::default(),
         apps: RefCell::new(vec![]), icons: RefCell::new(None), query: RefCell::new(String::new()), fonts: RefCell::new(vec![]),
         cfg: RefCell::new(cfg),
     });
@@ -834,6 +865,8 @@ fn main() -> Result<(), slint::PlatformError> {
     g.set_base_swatches(model(BASES.iter().map(|h| hex(h)).collect()));
     g.set_keys(model(KEYS.iter().map(|(t, ks)| KeyGroup { title: s(t), keys: model(ks.iter().map(|(k, w)| KeyItem { keys: caps(k), what: s(w) }).collect()) }).collect()));
     g.set_items(ModelRc::from(a.items.clone()));
+    g.set_logo_main(ModelRc::from(a.logo_main.clone()));
+    g.set_logos(ModelRc::from(a.logos.clone()));
     if let Some(m) = hypr::focused_monitor() { g.set_real_width(m.logical().0 as f32); }
     let d = a.ui.global::<DeskData>();
     // something to look at in the music widget

@@ -357,6 +357,10 @@ impl Default for AppsCfg {
 #[serde(default)]
 pub struct Config {
     pub preset: String,
+    /// In the bar, on the system card and the lock screen: "" is your
+    /// distribution's logo, "flakes" the snowflake, "arch", "linux" ... that
+    /// one's, or the path of a picture. (Presets leave it alone.)
+    pub logo: String,
     pub look: Look,
     pub bar: BarCfg,
     pub dock: DockCfg,

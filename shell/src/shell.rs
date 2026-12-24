@@ -3,7 +3,7 @@
 use crate::config::{self, Config};
 use crate::theme::{self, Fader, Palette};
 use crate::sys::strftime;
-use crate::{apps, clip, desk, fetch, hypr, ipc, notify, shot, sys, tray, viz, wall, weather};
+use crate::{apps, clip, desk, fetch, hypr, ipc, logo, notify, shot, sys, tray, viz, wall, weather};
 use crate::{
     AppItem, Bar, BarData, BtDevice, Carousel, ClipItem, Clipboard, ControlCenter, ControlData, Desk, DeskData, Dock, DockData,
     DockItem, Launcher, MenuEntry, Net, Notif, NotifAction, NotifData, Osd, OvWindow, OvWorkspace, Overview, Popups, PowerMenu,
@@ -66,6 +66,9 @@ fn set_look(t: &Theme<'_>, c: &Config, rice: bool) {
     t.set_slow(c.look.slow.clamp(0.2, 3.0));
     if !c.look.font.is_empty() { t.set_font(s(&c.look.font)); }
     t.set_rice_mode(rice);
+    let (logo, tint) = logo::image(&c.logo);
+    t.set_logo(logo);
+    t.set_logo_tint(tint);
 }
 
 // ------------------------------------------------------------ state
@@ -1204,9 +1207,8 @@ impl App {
         match what {
             "lock" => sys::spawn("flakes-lock", &[]),
             "logout" => hypr::exit(),
-            "suspend" => { sys::spawn("flakes-lock", &[]); Timer::single_shot(Duration::from_millis(700), || { sys::spawn("systemctl", &["suspend"]); }); }
-            "reboot" => sys::spawn("systemctl", &["reboot"]),
-            "poweroff" => sys::spawn("systemctl", &["poweroff"]),
+            "suspend" => { sys::spawn("flakes-lock", &[]); Timer::single_shot(Duration::from_millis(700), || { sys::power("suspend"); }); }
+            "reboot" | "poweroff" => sys::power(what),
             _ => {}
         }
     }

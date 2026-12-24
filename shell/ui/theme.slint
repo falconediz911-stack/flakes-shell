@@ -20,6 +20,9 @@ export global Theme {
     in-out property <float> slow: 1.0;
     in-out property <string> font: "Inter";
     in-out property <bool> rice-mode: false;
+    // your distribution's (or the one you picked), in one colour or its own
+    in-out property <image> logo;
+    in-out property <bool> logo-tint: true;
     out property <color> panel: base.with-alpha(glass);
     out property <color> line: #ffffff16;
     out property <duration> fast: 140ms * slow;
@@ -28,7 +31,7 @@ export global Theme {
 }
 
 export global Icons {
-    out property <image> nanoos: @image-url("icons/nanoos-n.svg");
+    out property <image> flakes: @image-url("icons/flakes.svg");
     out property <image> search: @image-url("icons/search.svg");
     out property <image> wifi: @image-url("icons/wifi.svg");
     out property <image> wifi-off: @image-url("icons/wifi-off.svg");
@@ -110,6 +113,14 @@ export component Icon inherits Image {
     image-fit: contain;
     width: 18px;
     height: 18px;
+}
+
+// The logo of the distribution, in the accent colour unless it has its own.
+export component Logo inherits Image {
+    in property <color> tint: Theme.accent;
+    source: Theme.logo;
+    colorize: Theme.logo-tint ? tint : transparent;
+    image-fit: contain;
 }
 
 export component Label inherits Text {
