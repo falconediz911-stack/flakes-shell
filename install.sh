@@ -150,7 +150,7 @@ dnf|suse)
         has="" # asked once for all of them: each question takes dnf a second
         offered() { echo "$has" | grep -qx "$1"; }
         # shellcheck disable=SC2086
-        refresh() { has=$(dnf -q repoquery --qf '%{name}\n' $want gcc kitty rustup 2>/dev/null); }
+        refresh() { has=$(dnf -q repoquery --qf '%{name}\n' $want gcc kitty rustup xdg-desktop-portal-hyprland hyprpolkitagent 2>/dev/null); }
         candidate() { dnf -q repoquery --qf '%{version}\n' "$1" 2>/dev/null | sort -V | tail -n 1; }
         get="dnf install" auto=-y
     fi ;;
@@ -223,6 +223,12 @@ elif [ $deps = 1 ]; then
     elif have rustup; then
         need=$(echo "$need " | sed 's/ cargo / /; s/ rust / /')
     fi
+    # Hyprland's companions: screen sharing, and the window that asks for your
+    # password when an app needs it (if no other desktop brought one)
+    want="$want xdg-desktop-portal-hyprland"
+    agent=
+    for a in /usr/lib*/hyprpolkitagent* /usr/libexec/*polkit*agent* /usr/lib/*polkit*/*agent* /usr/lib/polkit-*-agent-1 /usr/lib/*/libexec/polkit-*; do if [ -e "$a" ]; then agent=$a; fi; done
+    [ -n "$agent" ] || want="$want hyprpolkitagent"
     # a terminal, if there is none
     terminal=
     for t in kitty ghostty foot alacritty wezterm konsole gnome-terminal ptyxis xterm; do if have $t; then terminal=$t; break; fi; done

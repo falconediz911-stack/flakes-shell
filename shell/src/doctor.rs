@@ -117,6 +117,9 @@ pub fn parts() -> (Vec<Part>, Vec<Part>) {
     basics.push(Part { name: "Login entry".into(), what: if entry { "Hyprland (Flakes)".into() } else { setup(f).into() }, ok: entry, package: String::new() });
     let (what, ok) = if pam("flakes-lock") { ("knows your password", true) } else if ["login", "system-auth", "common-auth", "base-auth"].iter().any(|s| pam(s)) { ("asks like the login", true) } else { (setup(f), false) };
     basics.push(Part { name: "Lock screen".into(), what: what.into(), ok, package: String::new() });
+    let agent = crate::sys::password_agent().is_some();
+    basics.push(Part { name: "Password window".into(), what: "asks when an app needs more rights".into(), ok: agent,
+        package: if agent || [Family::Void, Family::Alpine, Family::Other].contains(&f) || d.is("mageia") { String::new() } else { "hyprpolkitagent".into() } });
     let fonts = out("fc-list", &[":", "family"]).unwrap_or_default();
     let has_font = d.id != "artix"; // not in its repositories
     let inter = fonts.lines().any(|l| l.split(',').any(|n| n == "Inter" || n.starts_with("Inter ")));
@@ -149,7 +152,7 @@ pub fn run() -> i32 {
     println!("{} Flakes {} on {on}\n", ink("1;36", "❄"), env!("CARGO_PKG_VERSION"));
     let (basics, tools) = parts();
     let show = |v: &[Part]| for p in v {
-        println!("  {} {:<14} {}", if p.ok { ink("1;32", "✔") } else { ink("1;31", "✖") }, p.name, ink("2", &p.what));
+        println!("  {} {:<16} {}", if p.ok { ink("1;32", "✔") } else { ink("1;31", "✖") }, p.name, ink("2", &p.what));
     };
     show(&basics);
     println!();

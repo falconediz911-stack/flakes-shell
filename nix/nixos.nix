@@ -39,9 +39,18 @@ in
     # Hyprland and its portal. Flakes needs Hyprland 0.55 or newer (the Lua config).
     programs.hyprland.enable = true;
 
-    environment.systemPackages = [ cfg.package ] ++ cfg.extraPackages;
+    environment.systemPackages = [
+      cfg.package
+      # the window that asks for your password when an app needs it; Flakes
+      # starts it if no other one runs
+      pkgs.hyprpolkitagent
+    ]
+    ++ cfg.extraPackages;
     # Flakes' wallpapers under a path that stays the same with every update
-    environment.pathsToLink = [ "/share/flakes" ];
+    environment.pathsToLink = [
+      "/share/flakes"
+      "/libexec"
+    ];
 
     # "Hyprland (Flakes)" on the login screen
     services.displayManager.sessionPackages = [ cfg.package ];

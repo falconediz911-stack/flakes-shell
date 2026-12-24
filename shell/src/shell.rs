@@ -1848,6 +1848,9 @@ pub fn run() -> Result<(), String> {
         }
     }
 
+    // systemd or your own config may still be starting one
+    std::thread::spawn(|| { std::thread::sleep(Duration::from_secs(5)); sys::start_password_agent(); });
+
     let r = slint::run_event_loop().map_err(|e| e.to_string());
     for mut c in a.children.borrow_mut().drain(..) { let _ = c.kill(); }
     a.viz.borrow_mut().stop();

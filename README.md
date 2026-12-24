@@ -8,6 +8,7 @@ Written in Rust and <a href="https://slint.dev">Slint</a>.</p>
 </p>
 
 ![Flakes on Arch Linux, CachyOS, Fedora, Debian, Ubuntu and openSUSE](docs/distros.jpg)
+<p align="center"><sub>How it starts on Arch Linux, CachyOS, Fedora, Debian, Ubuntu and openSUSE (pictures from one computer)</sub></p>
 
 Bar, dock, launcher, notifications, quick settings, workspace overview, desktop
 widgets, live wallpapers, lock screen, screenshots and a settings app, all in
@@ -29,6 +30,7 @@ one look that follows your wallpaper.
 - **Widgets** you drag and resize: clock (big, stretched, stacked, thin,
   analog), date and calendar, weather, location, system card, now playing and a
   search bar. Each has its own style, size, colour and background.
+  ![Widgets](docs/widgets.jpg)
 - **Windows**: roundness, corner smoothness (circle to squircle), gaps, accent
   borders, blur, shadows, animations and layout. Off until you change
   something; then it starts from the settings you have.

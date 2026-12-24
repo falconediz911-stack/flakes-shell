@@ -468,6 +468,26 @@ pub fn power(what: &str) {
     if !systemd && have("loginctl") { spawn("loginctl", &[what]); } else { spawn("systemctl", &[what]); }
 }
 
+/// The windows that ask for your password when an app needs it (polkit
+/// agents), where distributions put them.
+const AGENTS: &[&str] = &[
+    "/usr/lib/hyprpolkitagent/hyprpolkitagent", "/usr/libexec/hyprpolkitagent", "/run/current-system/sw/libexec/hyprpolkitagent",
+    "/usr/lib/polkit-kde-authentication-agent-1", "/usr/libexec/polkit-kde-authentication-agent-1", "/usr/libexec/kf6/polkit-kde-authentication-agent-1",
+    "/usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1", "/usr/lib/aarch64-linux-gnu/libexec/polkit-kde-authentication-agent-1",
+    "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1", "/usr/libexec/polkit-gnome-authentication-agent-1", "/usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1",
+    "/usr/lib/mate-polkit/polkit-mate-authentication-agent-1", "/usr/libexec/polkit-mate-authentication-agent-1", "/usr/bin/lxqt-policykit-agent", "/usr/bin/lxpolkit", "/usr/bin/soteria",
+];
+
+pub fn password_agent() -> Option<&'static str> { AGENTS.iter().find(|a| Path::new(a).exists()).copied() }
+
+/// Starts one, unless your config or systemd already did.
+pub fn start_password_agent() {
+    // /proc/PID/comm holds 15 letters
+    let ours = |comm: &str| AGENTS.iter().any(|a| a.rsplit('/').next().unwrap_or("").chars().take(15).collect::<String>() == comm);
+    let running = std::fs::read_dir("/proc").is_ok_and(|r| r.flatten().any(|e| std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| ours(c.trim_end()))));
+    if !running { if let Some(a) = password_agent() { spawn(a, &[]); } }
+}
+
 pub struct Stats { prev: (u64, u64) }
 
 impl Stats {

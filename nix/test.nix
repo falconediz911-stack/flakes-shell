@@ -72,6 +72,8 @@ self:
         found = machine.succeed(alice("flakes doctor"))
         print(found)
         assert "missing: programs.flakes" not in found
+        # the window that asks for your password when an app needs it
+        machine.wait_until_succeeds("pgrep hyprpolkit", timeout=secs(30))
 
     with subtest("Flakes Settings opens"):
         machine.succeed(alice("flakes msg settings"))
