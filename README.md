@@ -86,7 +86,11 @@ Something is missing or does not work? `flakes doctor` tells what Flakes finds
 on this computer, what is missing, and the command that installs it. So does
 Settings → About.
 
-To take it away again: `flakes-install --uninstall`.
+Flakes also runs in a Hyprland session of your own: start `flakes` from its
+config, and nothing else of that config changes.
+
+To take it away again: `flakes-install --uninstall`, then delete
+`~/.local/bin/flakes*` and `~/.local/share/flakes`.
 
 ### NixOS
 
