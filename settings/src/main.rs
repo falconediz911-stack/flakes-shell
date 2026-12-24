@@ -456,7 +456,7 @@ impl App {
         let g = self.ui.global::<S>();
         let item = |id: &str, name: String| { let (picture, tint) = logo::image(id); LogoItem { id: s(id), name: s(name), picture, tint, on: c.logo == id } };
         let own = c.logo.starts_with('/') || c.logo.starts_with('~');
-        let mut main = vec![item("", format!("Your distro ({})", distro::this().name)), item("flakes", "Flakes".into()), item("linux", "Tux".into())];
+        let mut main = vec![item("", format!("Your distro ({})", distro::this().short())), item("flakes", "Flakes".into()), item("linux", "Tux".into())];
         if own { main.push(item(&c.logo, "Your picture".into())); }
         desk::sync(&self.logo_main, main);
         if self.logos.row_count() == 0 { self.logos.set_vec(logo::all().into_iter().map(|(id, n)| item(&id, n)).collect::<Vec<_>>()); }
