@@ -146,7 +146,7 @@ dnf|suse)
     else
         want="$want rsms-inter-fonts jetbrains-mono-fonts"
         # Fedora's own ffmpeg
-        if is fedora; then want=$(echo "$want" | sed 's/ ffmpeg / ffmpeg-free /'); fi
+        if is fedora && ! is mageia; then want=$(echo "$want" | sed 's/ ffmpeg / ffmpeg-free /'); fi
         has="" # asked once for all of them: each question takes dnf a second
         offered() { echo "$has" | grep -qx "$1"; }
         # shellcheck disable=SC2086

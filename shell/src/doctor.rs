@@ -21,7 +21,7 @@ pub struct Part {
 
 /// Families that name packages alike.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Family { Arch, Debian, Fedora, Suse, Void, Alpine, Nix, Other }
+pub enum Family { Arch, Debian, Fedora, Mageia, Suse, Void, Alpine, Nix, Other }
 
 pub fn family(d: &Distro) -> Family {
     let is = |ids: &[&str]| ids.iter().any(|i| d.is(i));
@@ -29,7 +29,8 @@ pub fn family(d: &Distro) -> Family {
     else if is(&["debian", "ubuntu"]) { Family::Debian }
     else if is(&["arch", "archlinux", "artix"]) { Family::Arch }
     else if is(&["suse", "opensuse"]) { Family::Suse }
-    else if is(&["fedora", "rhel", "mageia"]) { Family::Fedora }
+    else if is(&["mageia"]) { Family::Mageia }
+    else if is(&["fedora", "rhel"]) { Family::Fedora }
     else if is(&["void"]) { Family::Void }
     else if is(&["alpine", "postmarketos"]) { Family::Alpine }
     else { Family::Other }
@@ -41,6 +42,8 @@ pub fn install(f: Family) -> &'static str {
         Family::Arch => "sudo pacman -S --needed",
         Family::Debian => "sudo apt install",
         Family::Fedora => "sudo dnf install",
+        // it calls some of them something else
+        Family::Mageia => "sudo dnf install --skip-unavailable",
         Family::Suse => "sudo zypper install",
         Family::Void => "sudo xbps-install -S",
         Family::Alpine => "doas apk add",
@@ -55,7 +58,7 @@ pub fn install(f: Family) -> &'static str {
 type Tool = (&'static str, &'static str, &'static str, &'static [(Family, &'static str)]);
 const TOOLS: &[Tool] = &[
     ("wpctl", "volume and microphone", "wireplumber", &[]),
-    ("nmcli", "Wi-Fi and network", "NetworkManager", &[(Family::Arch, "networkmanager"), (Family::Debian, "network-manager"), (Family::Alpine, "networkmanager-cli"), (Family::Nix, "networkmanager")]),
+    ("nmcli", "Wi-Fi and network", "NetworkManager", &[(Family::Arch, "networkmanager"), (Family::Debian, "network-manager"), (Family::Alpine, "networkmanager-cli"), (Family::Nix, "networkmanager"), (Family::Mageia, "networkmanager")]),
     ("bluetoothctl", "Bluetooth", "bluez", &[(Family::Arch, "bluez-utils")]),
     ("playerctl", "what is playing", "playerctl", &[]),
     ("cava", "music bars", "cava", &[(Family::Alpine, "")]),
@@ -119,7 +122,7 @@ pub fn parts() -> (Vec<Part>, Vec<Part>) {
     basics.push(Part { name: "Lock screen".into(), what: what.into(), ok, package: String::new() });
     let agent = crate::sys::password_agent().is_some();
     basics.push(Part { name: "Password window".into(), what: "asks when an app needs more rights".into(), ok: agent,
-        package: if agent || [Family::Void, Family::Alpine, Family::Other].contains(&f) || d.is("mageia") { String::new() } else { "hyprpolkitagent".into() } });
+        package: if agent || [Family::Void, Family::Alpine, Family::Mageia, Family::Other].contains(&f) { String::new() } else { "hyprpolkitagent".into() } });
     let fonts = out("fc-list", &[":", "family"]).unwrap_or_default();
     let has_font = d.id != "artix"; // not in its repositories
     let inter = fonts.lines().any(|l| l.split(',').any(|n| n == "Inter" || n.starts_with("Inter ")));
@@ -137,9 +140,8 @@ pub fn command(d: &Distro, parts: &[Part]) -> String {
     let p: Vec<&str> = parts.iter().filter(|p| !p.ok && !p.package.is_empty()).map(|p| p.package.as_str()).collect();
     if p.is_empty() { return String::new(); }
     // Fedora has no Hyprland of its own: the repository that Hyprland's wiki names
-    let mageia = d.is("mageia");
-    let copr = family(d) == Family::Fedora && !mageia && p.iter().any(|n| n.starts_with("hypr"));
-    format!("{}{}{} {}", if copr { "sudo dnf copr enable lionheartp/Hyprland && " } else { "" }, install(family(d)), if mageia { " --skip-unavailable" } else { "" }, p.join(" "))
+    let copr = family(d) == Family::Fedora && p.iter().any(|n| n.starts_with("hypr"));
+    format!("{}{} {}", if copr { "sudo dnf copr enable lionheartp/Hyprland && " } else { "" }, install(family(d)), p.join(" "))
 }
 
 /// `flakes doctor`: 0 when Flakes can run here.
@@ -170,7 +172,7 @@ mod tests {
     #[test]
     fn families() {
         for (os, f) in [("ID=cachyos\nID_LIKE=arch", Family::Arch), ("ID=nanoos\nID_LIKE=arch", Family::Arch), ("ID=artix", Family::Arch), ("ID=linuxmint\nID_LIKE=\"ubuntu debian\"", Family::Debian), ("ID=debian", Family::Debian),
-            ("ID=nobara\nID_LIKE=\"rhel centos fedora\"", Family::Fedora), ("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"", Family::Suse), ("ID=nixos", Family::Nix), ("ID=\"void\"", Family::Void),
+            ("ID=mageia\nID_LIKE=\"mandriva fedora\"", Family::Mageia), ("ID=nobara\nID_LIKE=\"rhel centos fedora\"", Family::Fedora), ("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"", Family::Suse), ("ID=nixos", Family::Nix), ("ID=\"void\"", Family::Void),
             ("ID=alpine", Family::Alpine), ("ID=gentoo", Family::Other), ("", Family::Other)] {
             assert_eq!(family(&parse(os)), f, "{os}");
         }
