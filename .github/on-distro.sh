@@ -27,7 +27,7 @@ mkdir -p /etc/sudoers.d
 printf 'tester ALL=(ALL) NOPASSWD: ALL\nDefaults env_keep += "DEBIAN_FRONTEND"\n' > /etc/sudoers.d/tester
 rm -rf /home/tester/flakes
 mkdir /home/tester/flakes
-for f in /src/* /src/.[!.]*; do case ${f##*/} in target|.git) ;; *) cp -r "$f" /home/tester/flakes/ ;; esac; done
+for f in /src/* /src/.[!.]*; do case ${f##*/} in target|.git) ;; *) cp -R "$f" /home/tester/flakes/ ;; esac; done
 chown -R tester: /home/tester
 
 step "install.sh --deps"

@@ -199,7 +199,7 @@ fn local_hour() -> f32 {
 fn draw_live(g: &mut Gl, id: &str, w: i32, h: i32, t: f32, hour: f32) {
     let vao = g.vao;
     let Some(p) = prog(g, id) else { return };
-    let (prog, res, time, hr) = (p.prog, p.res.clone(), p.time.clone(), p.hour.clone());
+    let (prog, res, time, hr) = (p.prog, p.res, p.time, p.hour);
     unsafe {
         let gl = &g.gl;
         gl.viewport(0, 0, w, h);

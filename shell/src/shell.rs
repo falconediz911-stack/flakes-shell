@@ -959,7 +959,7 @@ impl App {
         });
         d.on_scan_bt(|| if let Some(a) = app() {
             a.control.global::<ControlData>().set_scanning(true);
-            bg(|| sys::bt_devices(), |a, l| { *a.bt_devs.borrow_mut() = l; a.fill_bt(); });
+            bg(sys::bt_devices, |a, l| { *a.bt_devs.borrow_mut() = l; a.fill_bt(); });
             bg(|| { sys::bt_scan(); sys::bt_devices() }, |a, l| { *a.bt_devs.borrow_mut() = l; a.fill_bt(); a.control.global::<ControlData>().set_scanning(false); });
         });
         d.on_bt_connect(|mac| if let Some(a) = app() {
@@ -1449,7 +1449,7 @@ impl App {
             // floating/frontmost first: Hyprland lists focus order via focusHistoryID
             let mut rects_sorted: Vec<(i64, WinRect)> = a.clients.borrow().iter()
                 .filter(|c| c.mapped && c.workspace.id == mon.active_workspace.id)
-                .zip(rects.into_iter())
+                .zip(rects)
                 .map(|(c, r)| (c.focus_history_id, r)).collect();
             rects_sorted.sort_by_key(|x| x.0);
             let rects: Vec<WinRect> = rects_sorted.into_iter().map(|x| x.1).collect();

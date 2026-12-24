@@ -616,7 +616,7 @@ impl App {
                 let k = self.ui.global::<S>().get_pick().to_string();
                 self.set(|c| c.widgets.edit(&k, |w| w.color = h.to_string()));
             },
-            "page" => { if arg == "Wallpapers" { self.load_walls(); } if arg == "Share" { self.fill_rices(); } if arg == "Fastfetch" { self.load_fetch(); } if arg == "About" { self.load_about(); } }
+            "page" => match arg { "Wallpapers" => self.load_walls(), "Share" => self.fill_rices(), "Fastfetch" => self.load_fetch(), "About" => self.load_about(), _ => {} },
             "about" => self.load_about(),
             "copy" => {
                 let text = arg.to_string();

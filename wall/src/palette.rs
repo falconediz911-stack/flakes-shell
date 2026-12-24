@@ -79,7 +79,7 @@ pub fn from_image(img: &DynamicImage) -> (String, String, String) {
     } else {
         let a = order[0];
         let a1 = accentize(avg(bins[a].1, bins[a].0));
-        let second = order.iter().copied().find(|&i| { let d = (i as i32 - a as i32).rem_euclid(18); d >= 3 && d <= 15 });
+        let second = order.iter().copied().find(|&i| { let d = (i as i32 - a as i32).rem_euclid(18); (3..=15).contains(&d) });
         let a2 = match second {
             Some(i) => accentize(avg(bins[i].1, bins[i].0)),
             None => { let (h, s, v) = hsv(a1[0], a1[1], a1[2]); rgb((h + 0.11).rem_euclid(1.0), s, v) }

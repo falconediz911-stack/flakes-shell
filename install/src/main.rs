@@ -226,7 +226,7 @@ fn starts_another(line: &str) -> Option<&str> {
     let cmd = t.split("exec_cmd(").nth(1)?.split(['"', '\'']).nth(1)?;
     // "uwsm app -- waybar", "/usr/bin/waybar -c ..."
     let bin = cmd.split_whitespace().find(|w| !["uwsm", "app", "uwsm-app", "--", "exec"].contains(w))?.rsplit('/').next()?;
-    OTHERS.iter().any(|o| *o == bin).then_some(bin)
+    OTHERS.contains(&bin).then_some(bin)
 }
 
 /// Your hyprland.lua with Flakes instead of another shell, and what it no
@@ -371,7 +371,7 @@ fn header(f: &mut Frame, area: Rect, t: f32) {
     let colors = [ICE, VIOLET, ICE, VIOLET, ICE];
     let lines: Vec<Line> = FLAKE.iter().enumerate().map(|(i, l)| {
         // a slow shimmer down the snowflake
-        let on = ((t * 2.0) as usize + i) % 5 == 0;
+        let on = ((t * 2.0) as usize + i).is_multiple_of(5);
         Line::from(Span::styled(*l, Style::default().fg(if on { Color::White } else { colors[i] }).add_modifier(Modifier::BOLD)))
     }).chain([
         Line::from(""),
