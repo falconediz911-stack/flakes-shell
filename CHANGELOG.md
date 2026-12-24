@@ -25,7 +25,8 @@ Flakes is at home on every distribution.
 - Quick settings show only what your computer has.
 - Works without systemd and NetworkManager, with PulseAudio and with tuned.
 - Fixes: long song titles in the bar, presets picked with `flakes msg`, tools
-  that answer in your language, a sleeping NVIDIA card is not woken up.
+  that answer in your language, a sleeping NVIDIA card is not woken up, a
+  monitor that changes no longer leaves a second wallpaper drawing underneath.
 
 ## 1.1.0
 

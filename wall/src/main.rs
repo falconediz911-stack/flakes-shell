@@ -432,6 +432,7 @@ fn apply_saved() {
 }
 
 fn build_outputs() {
+    let old = outs();
     let list = fw::outputs();
     let mut v = vec![];
     for (i, o) in list.iter().enumerate() {
@@ -439,6 +440,12 @@ fn build_outputs() {
     }
     OUTS.with(|o| *o.borrow_mut() = v);
     apply_saved();
+    update_paused(pause_covered_setting());
+    // The windows from before a monitor changed go once the new ones are drawn.
+    // (One that is shown stays, and draws, even when nobody holds it.)
+    if !old.is_empty() {
+        Timer::single_shot(Duration::from_millis(700), move || for o in &old { let _ = o.ui.hide(); });
+    }
 }
 
 // ------------------------------------------------------------ pausing
