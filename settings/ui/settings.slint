@@ -21,6 +21,8 @@ export struct PlaceItem { name: string, region: string }
 export struct CursorItem { id: string, name: string, on: bool, seen: bool, arrow: image, hand: image, beam: image, busy: image }
 export struct FoundItem { title: string, page: string }
 export struct LogoItem { id: string, name: string, picture: image, tint: bool, on: bool }
+// a monitor on the desktop, in logical pixels
+export struct MonItem { name: string, model: string, x: float, y: float, w: float, h: float, picked: bool }
 export struct PartItem { name: string, what: string, ok: bool }
 export struct FetchItem { id: string, name: string, desc: string, on: bool, lines: [TermLine] }
 
@@ -131,6 +133,31 @@ export global S {
     in property <string> about-command;
     in property <bool> pause;
     in property <[string]> dirs;
+
+    // monitors: the ones on the desktop, all of them to pick, the picked one
+    in property <bool> mon-none;
+    in property <[MonItem]> mons;
+    in property <[Choice]> mon-list;
+    in property <float> mon-x0;
+    in property <float> mon-y0;
+    in property <float> mon-bw: 1;
+    in property <float> mon-bh: 1;
+    in property <string> mon-name;
+    in property <string> mon-model;
+    in property <bool> mon-on: true;
+    in property <bool> mon-can-off;
+    in property <[Choice]> mon-res;
+    in property <[Choice]> mon-hz;
+    in property <[Choice]> mon-scales;
+    in property <string> mon-looks;
+    in property <[Choice]> mon-rots;
+    in property <bool> mon-vrr-ok;
+    in property <[Choice]> mon-vrrs;
+    in property <bool> mon-hdr-ok;
+    in property <bool> mon-hdr;
+    // a change waits to be kept, this many seconds more
+    in property <bool> mon-wait;
+    in property <int> mon-left;
     in property <[string]> more-dirs;
 
     in property <string> terminal;
@@ -153,6 +180,8 @@ export global S {
     callback shade(color);
     callback do(string, string);
     callback moved(string, float, float, float);
+    // a monitor dragged to here (logical pixels)
+    callback mon-drop(string, float, float);
     callback go(string);
 }
 
@@ -224,6 +253,108 @@ component Options inherits HorizontalLayout {
     alignment: start;
     spacing: 8px;
     for o in options: Chip { text: o.name; on: o.on; clicked => { S.text(root.key, o.id); } }
+}
+
+// A setting with its choices as chips under it, in rows.
+component Choices inherits VerticalLayout {
+    in property <string> title;
+    in property <string> desc;
+    in property <string> key;
+    in property <[Choice]> items;
+    in property <int> cols: 6;
+    spacing: 8px;
+    HorizontalLayout {
+        spacing: 12px;
+        Label { text: root.title; font-weight: 600; }
+        Label { text: root.desc; color: Theme.subtext; font-size: 12px; horizontal-alignment: right; horizontal-stretch: 1; }
+    }
+    Rectangle {
+        height: max(0px, ceil(root.items.length / root.cols) * 40px - 8px);
+        for c[i] in root.items: Chip {
+            x: mod(i, root.cols) * (parent.width / root.cols);
+            y: floor(i / root.cols) * 40px;
+            width: parent.width / root.cols - 8px;
+            text: c.name;
+            on: c.on;
+            clicked => { S.do(root.key, c.id); }
+        }
+    }
+}
+
+component MonitorsPage inherits Page {
+    title: "Monitors";
+    desc: "Resolution, scale and where your screens are. A change shows at once: keep it, or it goes back by itself.";
+    if S.mon-none: Card { Label { text: "Hyprland is not running here, so there is nothing to set."; color: Theme.subtext; } }
+    if !S.mon-none: Card {
+        title: S.mons.length > 1 ? "Where they are" : "Your monitor";
+        desc: S.mons.length > 1 ? "Drag one next to another, click one to set it." : "Plug in another one and it shows up here.";
+        canvas := Rectangle {
+            height: 210px;
+            border-radius: 14px;
+            background: #00000030;
+            property <float> k: min((self.width / 1px - 60) / max(1, S.mon-bw), (self.height / 1px - 40) / max(1, S.mon-bh));
+            property <length> ox: (self.width - S.mon-bw * self.k * 1px) / 2;
+            property <length> oy: (self.height - S.mon-bh * self.k * 1px) / 2;
+            for m in S.mons: Rectangle {
+                property <length> dx;
+                property <length> dy;
+                // where it was dropped, before the drag is undone
+                property <float> to-x;
+                property <float> to-y;
+                property <bool> dragged;
+                x: canvas.ox + (m.x - S.mon-x0) * canvas.k * 1px + self.dx + 2px;
+                y: canvas.oy + (m.y - S.mon-y0) * canvas.k * 1px + self.dy + 2px;
+                width: m.w * canvas.k * 1px - 4px;
+                height: m.h * canvas.k * 1px - 4px;
+                border-radius: 10px;
+                background: m.picked ? Theme.accent.with-alpha(0.28) : Theme.surface2;
+                border-width: 2px;
+                border-color: m.picked ? Theme.accent : Theme.line;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Label { text: m.name; font-weight: 700; horizontal-alignment: center; }
+                    Label { text: m.model; font-size: 11px; color: Theme.subtext; horizontal-alignment: center; }
+                }
+                TouchArea {
+                    mouse-cursor: S.mons.length > 1 ? MouseCursor.grab : MouseCursor.pointer;
+                    moved => {
+                        if S.mons.length > 1 {
+                            parent.dx += self.mouse-x - self.pressed-x;
+                            parent.dy += self.mouse-y - self.pressed-y;
+                        }
+                    }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                            parent.dragged = abs(parent.dx / 1px) + abs(parent.dy / 1px) > 4;
+                            parent.to-x = m.x + parent.dx / 1px / canvas.k;
+                            parent.to-y = m.y + parent.dy / 1px / canvas.k;
+                            parent.dx = 0;
+                            parent.dy = 0;
+                            if parent.dragged { S.mon-drop(m.name, parent.to-x, parent.to-y); } else { S.do("mon-pick", m.name); }
+                        }
+                    }
+                }
+            }
+        }
+        if S.mon-list.length > 1: HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            for o in S.mon-list: Chip { text: o.name; on: o.on; clicked => { S.do("mon-pick", o.id); } }
+        }
+    }
+    if !S.mon-none: Card {
+        title: S.mon-name;
+        desc: S.mon-model;
+        if S.mon-can-off: SwitchRow { title: "Use this monitor"; desc: "Off: it stays dark, and the others share the desktop."; on: S.mon-on; toggled(v) => { S.flag("mon-on", v); } }
+        if S.mon-on: Choices { title: "Resolution"; key: "mon-res"; items: S.mon-res; cols: 5; }
+        if S.mon-on: Choices { title: "Refresh rate"; key: "mon-hz"; items: S.mon-hz; }
+        if S.mon-on: Choices { title: "Scale"; desc: S.mon-looks; key: "mon-scale"; items: S.mon-scales; }
+        if S.mon-on: Choices { title: "Rotation"; key: "mon-rot"; items: S.mon-rots; cols: 4; }
+        if S.mon-on && S.mon-vrr-ok: Choices { title: "Variable refresh"; desc: "Smooth games without tearing (VRR, FreeSync, G-Sync)"; key: "mon-vrr"; items: S.mon-vrrs; cols: 3; }
+        if S.mon-on && S.mon-hdr-ok: SwitchRow { title: "HDR"; desc: "Brighter lights and deeper colours, in 10-bit. Apps have to support it."; on: S.mon-hdr; toggled(v) => { S.flag("mon-hdr", v); } }
+    }
+    Label { text: "Saved for the Flakes session, in ~/.config/hypr/flakes/monitors.lua."; font-size: 11px; color: Theme.subtext; }
 }
 
 component LookPage inherits Page {
@@ -987,7 +1118,11 @@ export component Settings inherits Window {
 
     // Escape anywhere closes it, also from a text field
     fs := FocusScope {
-        key-pressed(e) => { if e.text == Key.Escape { root.leave(); return accept; }
+        key-pressed(e) => {
+            // a change of the monitors waits: Enter keeps it, Esc undoes it
+            if S.mon-wait && e.text == Key.Return { S.do("mon-keep", ""); return accept; }
+            if S.mon-wait && e.text == Key.Escape { S.do("mon-undo", ""); return accept; }
+            if e.text == Key.Escape { root.leave(); return accept; }
             if e.modifiers.control && e.text == "f" { find.focus-input(); return accept; }
             reject
         }
@@ -1026,7 +1161,7 @@ export component Settings inherits Window {
                     }
                     for n in root.query != "" ? [] : [
                         { id: "Look", icon: Icons.sparkles }, { id: "Colours", icon: Icons.palette }, { id: "Bar", icon: Icons.bar },
-                        { id: "Dock", icon: Icons.dock }, { id: "Windows", icon: Icons.window }, { id: "Cursor", icon: Icons.cursor }, { id: "Wallpapers", icon: Icons.picture },
+                        { id: "Dock", icon: Icons.dock }, { id: "Windows", icon: Icons.window }, { id: "Monitors", icon: Icons.monitor }, { id: "Cursor", icon: Icons.cursor }, { id: "Wallpapers", icon: Icons.picture },
                         { id: "Widgets", icon: Icons.widgets }, { id: "Fastfetch", icon: Icons.fetch }, { id: "Apps", icon: Icons.terminal }, { id: "Share", icon: Icons.share }, { id: "Keys", icon: Icons.keyboard }, { id: "About", icon: Icons.info },
                     ]: NavItem { icon: n.icon; text: n.id; on: root.page == n.id; clicked => { root.go(n.id); } }
                     Rectangle { vertical-stretch: 1; }
@@ -1042,6 +1177,7 @@ export component Settings inherits Window {
                 if root.page == "Bar": BarPage { }
                 if root.page == "Dock": DockPage { }
                 if root.page == "Windows": WindowsPage { }
+                if root.page == "Monitors": MonitorsPage { }
                 if root.page == "Cursor": CursorPage { }
                 if root.page == "Wallpapers": WallpapersPage { }
                 if root.page == "Widgets": WidgetsPage { }
@@ -1064,5 +1200,33 @@ export component Settings inherits Window {
         background: Theme.accent;
         animate y { duration: Theme.med; easing: ease-out; }
         note := Label { text: S.note; color: Theme.on-accent; font-weight: 600; horizontal-alignment: center; }
+    }
+
+    // a change of the monitors waits to be kept
+    if S.mon-wait: Rectangle {
+        x: 214px + (root.width - 214px - self.width) / 2;
+        y: root.height - self.height - 20px;
+        width: min(root.width - 214px - 40px, 640px);
+        height: 66px;
+        border-radius: 22px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.6);
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000066;
+        TouchArea { }
+        HorizontalLayout {
+            padding-left: 22px;
+            padding-right: 14px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: "Keep these display settings?"; font-weight: 700; }
+                Label { text: "They go back by themselves in " + S.mon-left + " s. Enter keeps them, Esc goes back."; font-size: 12px; color: Theme.subtext; }
+            }
+            VerticalLayout { alignment: center; Btn { text: "Go back"; clicked => { S.do("mon-undo", ""); } } }
+            VerticalLayout { alignment: center; Btn { text: "Keep"; primary: true; clicked => { S.do("mon-keep", ""); } } }
+        }
     }
 }

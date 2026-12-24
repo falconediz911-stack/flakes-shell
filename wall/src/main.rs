@@ -431,6 +431,22 @@ fn apply_saved() {
     }
 }
 
+/// Monitors changed: new windows only when one came or went (the others
+/// follow a new size or scale by themselves); several changes come at once.
+fn outputs_changed() {
+    thread_local! { static SETTLE: Timer = Timer::default(); }
+    SETTLE.with(|t| t.start(TimerMode::SingleShot, Duration::from_millis(250), || {
+        let now: Vec<String> = fw::outputs().into_iter().map(|o| o.name).collect();
+        let had: Vec<String> = outs().iter().map(|o| o.name.clone()).collect();
+        if now == had {
+            for o in outs() { o.ui.window().request_redraw(); }
+            update_paused(pause_covered_setting());
+        } else {
+            build_outputs();
+        }
+    }));
+}
+
 fn build_outputs() {
     let old = outs();
     let list = fw::outputs();
@@ -622,7 +638,7 @@ fn main() {
         }
     });
     build_outputs();
-    fw::on_outputs_changed(build_outputs);
+    fw::on_outputs_changed(outputs_changed);
 
     // live wallpapers: 30 frames a second while visible
     let live = Timer::default();

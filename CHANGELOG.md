@@ -1,5 +1,16 @@
 # Changes
 
+## 1.3.0
+
+- **Monitors** in Flakes Settings: resolution, refresh rate, scale, rotation,
+  variable refresh and HDR for each monitor, turning one off, and where they
+  are (drag one next to another). A change shows at once and goes back by
+  itself after 15 seconds unless you keep it (Enter keeps, Esc goes back).
+  Only scales that Hyprland takes as they are are offered. Saved for the
+  Flakes session in `~/.config/hypr/flakes/monitors.lua`.
+- The bar, widgets and wallpaper stay when a monitor changes its scale or
+  resolution; before, they were made again and were gone for a few seconds.
+
 ## 1.2.1
 
 - openSUSE shows its gecko again, in the shell and in fastfetch: Tumbleweed

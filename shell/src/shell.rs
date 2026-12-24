@@ -134,6 +134,10 @@ pub struct App {
     viz_timer: Timer,
     notif_timer: Timer,
     preview_timer: Timer,
+    /// monitor changes come several at once: the last one counts
+    outputs_timer: Timer,
+    /// the monitors the bars and desks are on
+    output_names: RefCell<Vec<String>>,
     cpu_hist: RefCell<Vec<f32>>,
     colors_mtime: Cell<u64>,
     children: RefCell<Vec<std::process::Child>>,
@@ -218,6 +222,8 @@ impl App {
             viz_timer: Timer::default(),
             notif_timer: Timer::default(),
             preview_timer: Timer::default(),
+            outputs_timer: Timer::default(),
+            output_names: RefCell::new(vec![]),
             cpu_hist: RefCell::new(vec![0.0; 40]),
             colors_mtime: Cell::new(0),
             children: RefCell::new(vec![]),
@@ -266,6 +272,7 @@ impl App {
         let cfg = self.cfg.borrow().clone();
         self.margin.set(bar_margin(&cfg));
         let (w, h, zone) = self.bar_size(&cfg);
+        *self.output_names.borrow_mut() = fw::outputs().into_iter().map(|o| o.name).collect();
         for o in fw::outputs() {
             let anchor = match cfg.bar.position.as_str() {
                 "bottom" => Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
@@ -375,6 +382,15 @@ impl App {
 
     /// The changed bar settings on the bars that are already there (another
     /// edge needs new ones).
+    /// Monitors changed. New windows only when one came or went: the others
+    /// follow a new size, scale or place by themselves.
+    fn outputs_changed(self: &Rc<Self>) {
+        self.outputs_timer.start(TimerMode::SingleShot, Duration::from_millis(250), || if let Some(a) = app() {
+            let now: Vec<String> = fw::outputs().into_iter().map(|o| o.name).collect();
+            if now == *a.output_names.borrow() { a.update_bars(); a.apply_widget_cfg(); } else { a.build_outputs(); }
+        });
+    }
+
     fn update_bars(&self) {
         let cfg = self.cfg.borrow().clone();
         self.margin.set(bar_margin(&cfg));
@@ -1687,7 +1703,7 @@ pub fn run() -> Result<(), String> {
     a.wire_notifs();
     a.wire_control();
     a.fill_sysinfo();
-    fw::on_outputs_changed(|| if let Some(a) = app() { a.build_outputs() });
+    fw::on_outputs_changed(|| if let Some(a) = app() { a.outputs_changed() });
 
     // launcher, clipboard, power, overview, carousel, tray menu
     a.launcher.on_query(|q| if let Some(a) = app() { a.launcher_query(&q) });

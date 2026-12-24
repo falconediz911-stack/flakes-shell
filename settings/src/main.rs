@@ -41,6 +41,7 @@ mod logo;
 #[path = "../../shell/src/fetch.rs"]
 #[allow(dead_code)]
 mod fetch;
+mod monitors;
 mod term;
 
 use config::{Config, Preset};
@@ -104,6 +105,9 @@ const INDEX: &[(&str, &str, &str)] = &[
     ("Location", "Widgets", "place town city sunrise sunset fahrenheit celsius"), ("System card", "Widgets", "cpu gpu memory"), ("Now playing", "Widgets", "music media"), ("Desktop search bar", "Widgets", "launcher"),
     ("Arrange widgets", "Widgets", "move drag resize"),
     ("Terminal", "Apps", "kitty ghostty default"), ("File manager", "Apps", "dolphin files default"), ("Browser", "Apps", "firefox chrome default"),
+    ("Monitors", "Monitors", "display screens"), ("Scale", "Monitors", "zoom size bigger smaller hidpi fractional dpi text 125 150"),
+    ("Resolution", "Monitors", "mode pixels 4k 1440p 1080p"), ("Refresh rate", "Monitors", "hz fps 60 120 144 165 240"), ("Rotation", "Monitors", "rotate portrait turn transform"),
+    ("Variable refresh", "Monitors", "vrr freesync gsync adaptive sync"), ("HDR", "Monitors", "high dynamic range 10-bit colour color"), ("Arrange monitors", "Monitors", "position left right above below second screen"),
     ("Share your rice", "Share", "export backup file"), ("Import a rice", "Share", "friend file"), ("Keybinds", "Keys", "shortcuts keyboard super"),
     ("Fastfetch", "Fastfetch", "neofetch pfetch system info terminal"), ("Fastfetch logo", "Fastfetch", "arch nanoos snowflake banner distro small"), ("Fastfetch icons", "Fastfetch", "nerd font symbols"),
     ("Fastfetch box", "Fastfetch", "frame boxed"),
@@ -180,6 +184,13 @@ struct App {
     logos: Rc<VecModel<LogoItem>>,
     fetch_gen: Cell<u64>,
     fetch_timer: Timer,
+    /// the monitors as set now, as they were last kept, the one being set
+    mons: RefCell<Vec<monitors::Mon>>,
+    mons_kept: RefCell<Vec<monitors::Mon>>,
+    mon_pick: RefCell<String>,
+    /// runs while a change waits to be kept
+    mon_timer: Timer,
+    mon_left: Cell<i32>,
 }
 
 thread_local! { static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) }; }
@@ -388,6 +399,188 @@ impl App {
 
     fn fetch_soon(self: &Rc<Self>) {
         self.fetch_timer.start(TimerMode::SingleShot, Duration::from_millis(250), || if let Some(a) = app() { a.load_fetch() });
+    }
+
+    // -------------------------------------------------------- monitors
+
+    /// A change of the monitors waits to be kept.
+    fn waiting(&self) -> bool { self.mon_timer.running() }
+
+    fn load_monitors(self: &Rc<Self>) {
+        let list = monitors::read().unwrap_or_default();
+        self.ui.global::<S>().set_mon_none(list.is_empty());
+        if !self.waiting() { *self.mons_kept.borrow_mut() = list.clone(); }
+        {
+            let mut pick = self.mon_pick.borrow_mut();
+            if !list.iter().any(|m| m.name == *pick) {
+                // the one this window is on
+                let here = hypr::focused_monitor().map(|m| m.name).filter(|n| list.iter().any(|m| &m.name == n));
+                *pick = here.or_else(|| list.first().map(|m| m.name.clone())).unwrap_or_default();
+            }
+        }
+        *self.mons.borrow_mut() = list;
+        self.fill_monitors();
+    }
+
+    fn fill_monitors(&self) {
+        let g = self.ui.global::<S>();
+        let list = self.mons.borrow();
+        let pick = self.mon_pick.borrow().clone();
+        g.set_mon_wait(self.waiting());
+        g.set_mon_left(self.mon_left.get());
+        // the desktop: the ones that are on and have a picture of their own
+        let shown: Vec<&monitors::Mon> = list.iter().filter(|m| m.on && m.mirror.is_empty()).collect();
+        let edge = |f: fn(&monitors::Mon) -> i32| shown.iter().map(move |m| f(m));
+        let (x0, y0) = (edge(|m| m.x).min().unwrap_or(0), edge(|m| m.y).min().unwrap_or(0));
+        let (x1, y1) = (edge(|m| m.x + m.size().0).max().unwrap_or(1), edge(|m| m.y + m.size().1).max().unwrap_or(1));
+        g.set_mon_x0(x0 as f32);
+        g.set_mon_y0(y0 as f32);
+        g.set_mon_bw((x1 - x0).max(1) as f32);
+        g.set_mon_bh((y1 - y0).max(1) as f32);
+        g.set_mons(model(shown.iter().map(|m| {
+            let (w, h) = m.size();
+            MonItem { name: s(&m.name), model: s(&m.model), x: m.x as f32, y: m.y as f32, w: w as f32, h: h as f32, picked: m.name == pick }
+        }).collect()));
+        g.set_mon_list(model(list.iter().map(|m| Choice { id: s(&m.name), name: s(if m.on { m.name.clone() } else { format!("{} (off)", m.name) }), on: m.name == pick }).collect()));
+        let Some(m) = list.iter().find(|m| m.name == pick) else { return };
+        g.set_mon_name(s(&m.name));
+        g.set_mon_model(s(&m.model));
+        g.set_mon_on(m.on);
+        // the last one stays on
+        g.set_mon_can_off(!m.on || list.iter().filter(|x| x.on).count() > 1);
+        let mut sizes: Vec<(u32, u32)> = vec![];
+        for &(w, h, _) in &m.modes { if !sizes.contains(&(w, h)) { sizes.push((w, h)); } }
+        if sizes.is_empty() && m.w > 0 { sizes.push((m.w, m.h)); }
+        g.set_mon_res(model(sizes.iter().map(|&(w, h)| Choice { id: s(format!("{w}x{h}")), name: s(format!("{w} × {h}")), on: (w, h) == (m.w, m.h) }).collect()));
+        let mut rates: Vec<f64> = m.modes.iter().filter(|x| (x.0, x.1) == (m.w, m.h)).map(|x| x.2).collect();
+        if rates.is_empty() { rates.push(m.hz); }
+        g.set_mon_hz(model(rates.iter().map(|&hz| Choice { id: s(format!("{hz:.2}")), name: s(monitors::hz_name(hz)), on: (hz - m.hz).abs() < 0.01 }).collect()));
+        let mut scales = monitors::scales(m.w, m.h);
+        if !scales.iter().any(|x| (x - m.scale).abs() < 0.004) { scales.push(m.scale); scales.sort_by(f64::total_cmp); }
+        g.set_mon_scales(model(scales.iter().map(|&x| Choice { id: s(monitors::num(x)), name: s(format!("{:.0}%", x * 100.0)), on: (x - m.scale).abs() < 0.004 }).collect()));
+        let (lw, lh) = m.size();
+        g.set_mon_looks(s(format!("Looks like {lw} × {lh}")));
+        g.set_mon_rots(model([("0", "Normal"), ("1", "90°"), ("2", "180°"), ("3", "270°")].iter()
+            .map(|(id, n)| Choice { id: s(id), name: s(n), on: id.parse::<u8>().ok() == Some(m.transform % 4) }).collect()));
+        g.set_mon_vrr_ok(m.can_vrr);
+        g.set_mon_vrrs(model([("0", "Off"), ("1", "On"), ("2", "Fullscreen only")].iter()
+            .map(|(id, n)| Choice { id: s(id), name: s(n), on: id.parse::<u8>().ok() == Some(m.vrr) }).collect()));
+        g.set_mon_hdr_ok(m.can_hdr);
+        g.set_mon_hdr(m.hdr());
+    }
+
+    /// Changes the picked monitor, shows it at once, and waits for "Keep".
+    fn mon_change(self: &Rc<Self>, f: impl FnOnce(&mut Vec<monitors::Mon>, usize)) {
+        let pick = self.mon_pick.borrow().clone();
+        let Some(i) = self.mons.borrow().iter().position(|m| m.name == pick) else { return };
+        if !self.waiting() { *self.mons_kept.borrow_mut() = self.mons.borrow().clone(); }
+        let before = self.mons.borrow().clone();
+        {
+            let mut list = self.mons.borrow_mut();
+            let (was_on, old) = { let m = &list[i]; let (w, h) = m.size(); (m.on && m.mirror.is_empty(), (m.x, m.y, w, h)) };
+            f(&mut list, i);
+            // the others stay next to it
+            if was_on { monitors::resized(&mut list, i, old); }
+        }
+        if *self.mons.borrow() == before { return; }
+        self.mon_apply();
+    }
+
+    fn mon_apply(self: &Rc<Self>) {
+        if !monitors::apply(&self.mons.borrow()) { self.note("Hyprland did not take that"); }
+        self.mon_left.set(15);
+        self.mon_timer.start(TimerMode::Repeated, Duration::from_secs(1), || if let Some(a) = app() {
+            let left = a.mon_left.get() - 1;
+            a.mon_left.set(left);
+            if left <= 0 { a.mon_undo(); } else { a.ui.global::<S>().set_mon_left(left); }
+        });
+        self.fill_monitors();
+        Timer::single_shot(Duration::from_millis(900), || if let Some(a) = app() { a.mon_reread() });
+    }
+
+    /// What Hyprland made of it (a mode or scale it cannot do, it changes).
+    fn mon_reread(self: &Rc<Self>) {
+        let Some(mut now) = monitors::read() else { return };
+        // it does not say how variable refresh is set: as we set it
+        for m in &mut now {
+            if let Some(o) = self.mons.borrow().iter().find(|o| o.name == m.name) { m.vrr = o.vrr; }
+        }
+        *self.mons.borrow_mut() = now;
+        self.fill_monitors();
+        self.fit_window();
+    }
+
+    /// After a change of the monitors: this window back in the middle of its
+    /// monitor and no bigger than it, so that "Keep" is where you can see it.
+    fn fit_window(&self) {
+        let me = std::process::id() as i64;
+        let Some(c) = hypr::clients().into_iter().find(|c| c.pid == me) else { return };
+        let Some(m) = hypr::monitors().into_iter().find(|m| m.id == c.monitor) else { return };
+        let (lw, lh) = m.logical();
+        let (w, h) = ((lw - 40.0).min(1180.0) as i32, (lh - 40.0).min(780.0) as i32);
+        let win = hypr::lua_str(&format!("address:{}", c.address));
+        if (c.size[0], c.size[1]) != (w, h) { hypr::dispatch(&format!("hl.dsp.window.resize({{ window = {win}, x = {w}, y = {h} }})")); }
+        hypr::dispatch(&format!("hl.dsp.window.center({{ window = {win} }})"));
+    }
+
+    fn mon_keep(self: &Rc<Self>) {
+        self.mon_timer.stop();
+        match monitors::save(&self.mons.borrow()) {
+            Ok(()) => self.note("Kept, also for your next login"),
+            Err(e) => self.note(&format!("Could not save them: {e}")),
+        }
+        *self.mons_kept.borrow_mut() = self.mons.borrow().clone();
+        self.fill_monitors();
+    }
+
+    fn mon_undo(self: &Rc<Self>) {
+        self.mon_timer.stop();
+        *self.mons.borrow_mut() = self.mons_kept.borrow().clone();
+        monitors::apply(&self.mons.borrow());
+        self.fill_monitors();
+        Timer::single_shot(Duration::from_millis(900), || if let Some(a) = app() { a.mon_reread() });
+    }
+
+    fn mon_set(self: &Rc<Self>, what: &str, arg: &str) {
+        match what {
+            "mon-pick" => { *self.mon_pick.borrow_mut() = arg.into(); self.fill_monitors(); }
+            "mon-res" => if let Some((w, h)) = arg.split_once('x').and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))) {
+                self.mon_change(|l, i| {
+                    let m = &mut l[i];
+                    (m.w, m.h) = (w, h);
+                    // the same refresh rate if it has it, else its fastest
+                    let rates: Vec<f64> = m.modes.iter().filter(|x| (x.0, x.1) == (w, h)).map(|x| x.2).collect();
+                    if !rates.iter().any(|r| (r - m.hz).abs() < 0.01) { m.hz = rates.iter().copied().reduce(f64::max).unwrap_or(m.hz); }
+                    m.scale = monitors::nearest_scale(w, h, m.scale);
+                });
+            },
+            "mon-hz" => if let Ok(hz) = arg.parse::<f64>() { self.mon_change(|l, i| l[i].hz = hz) },
+            "mon-scale" => if let Ok(x) = arg.parse::<f64>() { self.mon_change(|l, i| l[i].scale = x) },
+            "mon-rot" => if let Ok(t) = arg.parse::<u8>() { self.mon_change(|l, i| l[i].transform = t) },
+            "mon-vrr" => if let Ok(v) = arg.parse::<u8>() { self.mon_change(|l, i| l[i].vrr = v) },
+            "mon-keep" => self.mon_keep(),
+            "mon-undo" => self.mon_undo(),
+            _ => {}
+        }
+    }
+
+    fn mon_flag(self: &Rc<Self>, what: &str, on: bool) {
+        match what {
+            "mon-hdr" => self.mon_change(|l, i| l[i].set_hdr(on)),
+            "mon-on" => self.mon_change(|l, i| {
+                if on { l[i].on = true; monitors::at_the_end(l, i); }
+                // the last one stays on
+                else if l.iter().filter(|m| m.on).count() > 1 { l[i].on = false; }
+            }),
+            _ => {}
+        }
+    }
+
+    fn mon_drop(self: &Rc<Self>, name: &str, x: f32, y: f32) {
+        *self.mon_pick.borrow_mut() = name.into();
+        self.mon_change(|l, i| monitors::place(l, i, x.round() as i32, y.round() as i32));
+        // dropped where it was: only picked
+        self.fill_monitors();
     }
 
     /// The Fastfetch page: its switches now, the previews when fastfetch has
@@ -616,7 +809,8 @@ impl App {
                 let k = self.ui.global::<S>().get_pick().to_string();
                 self.set(|c| c.widgets.edit(&k, |w| w.color = h.to_string()));
             },
-            "page" => match arg { "Wallpapers" => self.load_walls(), "Share" => self.fill_rices(), "Fastfetch" => self.load_fetch(), "About" => self.load_about(), _ => {} },
+            w if w.starts_with("mon-") => self.mon_set(w, arg),
+            "page" => match arg { "Monitors" => self.load_monitors(), "Wallpapers" => self.load_walls(), "Share" => self.fill_rices(), "Fastfetch" => self.load_fetch(), "About" => self.load_about(), _ => {} },
             "about" => self.load_about(),
             "copy" => {
                 let text = arg.to_string();
@@ -716,6 +910,7 @@ impl App {
         let g = self.ui.global::<S>();
         g.on_flag(|k, v| if let Some(a) = app() {
             let k = k.to_string();
+            if k.starts_with("mon-") { a.mon_flag(&k, v); return; }
             let pick = a.ui.global::<S>().get_pick().to_string();
             if k == "fetch-colors" { a.set(|c| c.fastfetch.colors = v); a.write_fetch(); return; }
             if k == "fetch-icons" { a.set(|c| c.fastfetch.icons = v); a.write_fetch(); return; }
@@ -784,6 +979,7 @@ impl App {
         g.on_shade(|c| if let Some(a) = app() { a.set_shade(format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue())) });
         g.on_moved(|k, x, y, size| if let Some(a) = app() { let k = k.to_string(); a.set(|c| c.widgets.edit(&k, |w| (w.x, w.y, w.size) = (x, y, size))) });
         g.on_do(|w, x| if let Some(a) = app() { a.act(&w, &x) });
+        g.on_mon_drop(|n, x, y| if let Some(a) = app() { a.mon_drop(&n, x, y) });
         self.ui.on_leave(|| { if let Some(a) = app() { a.save_now(); } let _ = slint::quit_event_loop(); });
         self.ui.window().on_close_requested(|| { if let Some(a) = app() { a.save_now(); } let _ = slint::quit_event_loop(); slint::CloseRequestResponse::HideWindow });
     }
@@ -902,6 +1098,7 @@ fn main() -> Result<(), slint::PlatformError> {
         colors: Cell::new(theme::wallpaper_palette()), own: RefCell::new(own_windows()),
         items: Rc::new(VecModel::from(desk::items(&cfg.widgets))), weather: RefCell::new(None), places: RefCell::new(vec![]), place_gen: Cell::new(0), place_timer: Timer::default(),
         cursors: RefCell::new(vec![]), user: RefCell::new(String::new()), term: RefCell::new(term::kitty()), logo_main: Rc::new(VecModel::default()), logos: Rc::new(VecModel::default()), fetch_gen: Cell::new(0), fetch_timer: Timer::default(),
+        mons: RefCell::new(vec![]), mons_kept: RefCell::new(vec![]), mon_pick: RefCell::new(String::new()), mon_timer: Timer::default(), mon_left: Cell::new(0),
         apps: RefCell::new(vec![]), icons: RefCell::new(None), query: RefCell::new(String::new()), fonts: RefCell::new(vec![]),
         cfg: RefCell::new(cfg),
     });
@@ -977,6 +1174,8 @@ fn main() -> Result<(), slint::PlatformError> {
     tick.start(TimerMode::Repeated, Duration::from_millis(1000), move || if let Some(a) = app() { clock(&a); a.poll() });
     a.ui.show()?;
     slint::run_event_loop()?;
+    // closed before "Keep": as it was
+    if a.waiting() { a.mon_undo(); }
     a.save_now();
     Ok(())
 }
