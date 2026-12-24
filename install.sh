@@ -89,6 +89,7 @@ else family=other
 fi
 name=$(os PRETTY_NAME)
 say "${name:-Linux}"
+[ "$(id -u)" != 0 ] || warn "You are root, so this installs Flakes for root only. Better run it as yourself: it asks for your password when it needs it."
 
 root=
 if [ "$(id -u)" != 0 ]; then for r in sudo doas run0; do if have $r; then root=$r; break; fi; done; fi

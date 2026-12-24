@@ -110,10 +110,11 @@ pub fn parts() -> (Vec<Part>, Vec<Part>) {
     let ok = v.as_deref().is_some_and(new_enough);
     basics.push(Part { name: "Hyprland".into(), ok, package: if v.is_none() && ![Family::Void, Family::Alpine, Family::Other].contains(&f) { "hyprland".into() } else { String::new() },
         what: match v { Some(v) if ok => v, Some(v) => format!("{v} is too old: Flakes needs {}.{} or newer", HYPRLAND.0, HYPRLAND.1), None => format!("not installed (Flakes needs {}.{} or newer)", HYPRLAND.0, HYPRLAND.1) } });
-    let entry = there(&["/usr/share/wayland-sessions", "/usr/local/share/wayland-sessions", "/run/current-system/sw/share/wayland-sessions"], "hyprland-flakes.desktop");
+    let pam = |s: &str| there(&["/etc/pam.d", "/usr/lib/pam.d", "/usr/etc/pam.d"], s);
+    // (NixOS keeps the login entries to itself: its module makes both)
+    let entry = there(&["/usr/share/wayland-sessions", "/usr/local/share/wayland-sessions"], "hyprland-flakes.desktop") || f == Family::Nix && pam("flakes-lock");
     let setup = |f: Family| if f == Family::Nix { "missing: programs.flakes.enable = true;" } else { "missing: run flakes-install" };
     basics.push(Part { name: "Login entry".into(), what: if entry { "Hyprland (Flakes)".into() } else { setup(f).into() }, ok: entry, package: String::new() });
-    let pam = |s: &str| there(&["/etc/pam.d", "/usr/lib/pam.d", "/usr/etc/pam.d"], s);
     let (what, ok) = if pam("flakes-lock") { ("knows your password", true) } else if ["login", "system-auth", "common-auth", "base-auth"].iter().any(|s| pam(s)) { ("asks like the login", true) } else { (setup(f), false) };
     basics.push(Part { name: "Lock screen".into(), what: what.into(), ok, package: String::new() });
     let fonts = out("fc-list", &[":", "family"]).unwrap_or_default();

@@ -317,7 +317,10 @@ fn run_step(s: &Step, o: &Opts) -> Result<String, String> {
         }
         Step::Config => {
             let presets = config::all_presets();
+            // nothing of yours to respect: the windows get the look too
+            let fresh = !config::config_path().exists() && !(o.use_mine && hypr().join("hyprland.lua").exists());
             let mut cfg = config::Config::load();
+            cfg.windows.manage |= fresh;
             if let Some(p) = presets.get(o.preset) { cfg.apply_preset(p); }
             if cfg.wallpaper.current.is_empty() { cfg.wallpaper.current = "live:snow".into(); }
             cfg.save();

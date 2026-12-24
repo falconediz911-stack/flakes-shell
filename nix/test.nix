@@ -69,7 +69,9 @@ self:
         # the wallpaper with the snowflake, and its blue for the shell
         machine.succeed("grep live:logo /home/alice/.config/flakes/wall.json")
         machine.succeed("grep live:logo /home/alice/.cache/flakes/colors.json")
-        print(machine.succeed(alice("flakes doctor")))
+        found = machine.succeed(alice("flakes doctor"))
+        print(found)
+        assert "missing: programs.flakes" not in found
 
     with subtest("Flakes Settings opens"):
         machine.succeed(alice("flakes msg settings"))
