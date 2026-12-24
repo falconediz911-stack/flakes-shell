@@ -1,0 +1,86 @@
+// A terminal window, drawn: what fastfetch prints, cell by cell.
+import { Theme, Label } from "../../shell/ui/theme.slint";
+
+export struct TermRun { col: int, cols: int, text: string, fg: color, bg: color, has-bg: bool, bold: bool }
+export struct TermLine { runs: [TermRun] }
+
+export component Term inherits Rectangle {
+    in property <[TermLine]> lines;
+    in property <length> size: 13px;
+    in property <string> font: "JetBrainsMono Nerd Font Mono";
+    out property <length> cw: probe.preferred-width / 20;
+    out property <length> lh: size * 1.25;
+    // one cell: the width of a letter of the font
+    probe := Text { text: "MMMMMMMMMMMMMMMMMMMM"; font-family: root.font; font-size: root.size; opacity: 0; x: 0; y: 0; }
+    height: lines.length * lh;
+    for l[r] in root.lines: Rectangle {
+        x: 0;
+        y: r * root.lh;
+        width: root.width;
+        height: root.lh;
+        for run in l.runs: Rectangle {
+            x: run.col * root.cw;
+            width: run.cols * root.cw;
+            height: root.lh;
+            background: run.has-bg ? run.bg : transparent;
+            Text {
+                x: 0;
+                text: run.text;
+                color: run.fg;
+                font-family: root.font;
+                font-size: root.size;
+                font-weight: run.bold ? 700 : 400;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// A terminal window around it.
+export component TermWindow inherits Rectangle {
+    in property <[TermLine]> lines;
+    in property <length> size: 13px;
+    in property <string> font;
+    in property <color> ink;
+    in property <color> paper;
+    in property <string> name: "kitty";
+    in property <string> prompt: "fastfetch";
+    in property <bool> chrome: true;
+    in property <color> prompt-ink: Theme.accent;
+    property <length> pad: chrome ? 16px : 7px;
+    border-radius: chrome ? 14px : 8px;
+    background: paper;
+    border-width: 1px;
+    border-color: #ffffff1f;
+    clip: true;
+    height: (chrome ? 34px : 0px) + 2 * pad + term.height + (chrome ? term.lh * 2 : 0px);
+    if root.chrome: Rectangle {
+        y: 0;
+        height: 34px;
+        background: #ffffff0a;
+        HorizontalLayout {
+            padding-left: 14px;
+            spacing: 7px;
+            alignment: start;
+            for c in [#ff5f57, #febc2e, #28c840]: Rectangle { width: 12px; height: 12px; y: 11px; border-radius: 6px; background: c; }
+        }
+        Label { text: root.name; color: root.ink.with-alpha(0.6); font-size: 12px; horizontal-alignment: center; width: 100%; }
+    }
+    if root.chrome: Text {
+        x: root.pad;
+        y: 34px + root.pad;
+        text: "❯ " + root.prompt;
+        color: root.prompt-ink;
+        font-family: root.font;
+        font-size: root.size;
+        font-weight: 700;
+    }
+    term := Term {
+        x: root.pad;
+        y: (root.chrome ? 34px + term.lh * 2 : 0px) + root.pad;
+        width: root.width - 2 * root.pad;
+        lines: root.lines;
+        size: root.size;
+        font: root.font;
+    }
+}

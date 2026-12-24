@@ -25,6 +25,11 @@ one look that follows your wallpaper.
   borders, blur, shadows, animations and layout. Off until you change
   something; then it starts from the settings you have.
 - **Cursor** picker with real previews, any size.
+- **Fastfetch** looks (Flakes, Box, pfetch, Arch, Neofetch, Minimal, Tree,
+  Bars, Snowflake) with a live preview drawn like your terminal: logos, Nerd
+  Font icons, your Flakes colours (they follow the wallpaper), and a switch
+  to run it when a terminal opens. Your own config is kept and comes back with
+  "Your own".
 - **Colours** from the wallpaper, from a scheme, or your own with a picker.
 - **Wallpapers**: pictures, videos and live ones drawn on the GPU. They pause
   while windows cover them.
@@ -79,6 +84,7 @@ All of them are in Settings → Keys. Your own go in
 | `~/.config/flakes/config.toml` | all settings (Flakes reloads after `flakes msg reload`) |
 | `~/.config/flakes/presets/` | your own presets |
 | `~/.config/hypr/flakes.lua` | the Hyprland config of the Flakes session |
+| `~/.config/fastfetch/config.jsonc` | written by Flakes only when you pick a fastfetch look (yours is kept as `config.jsonc.before-flakes`) |
 
 `flakes --help` lists the commands for keybinds and scripts.
 

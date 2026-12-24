@@ -3,7 +3,7 @@
 use crate::config::{self, Config};
 use crate::theme::{self, Fader, Palette};
 use crate::sys::strftime;
-use crate::{apps, clip, desk, hypr, ipc, notify, shot, sys, tray, viz, wall, weather};
+use crate::{apps, clip, desk, fetch, hypr, ipc, notify, shot, sys, tray, viz, wall, weather};
 use crate::{
     AppItem, Bar, BarData, BtDevice, Carousel, ClipItem, Clipboard, ControlCenter, ControlData, Desk, DeskData, Dock, DockData,
     DockItem, Launcher, MenuEntry, Net, Notif, NotifAction, NotifData, Osd, OvWindow, OvWorkspace, Overview, Popups, PowerMenu,
@@ -446,6 +446,13 @@ impl App {
             // the place may have changed meanwhile
             if w.key == weather::key(&a.cfg.borrow().weather) { *a.weather.borrow_mut() = Some(w); a.show_weather(); }
         });
+    }
+
+    /// The fastfetch config of the chosen look, in the colours of now.
+    fn write_fetch(&self) {
+        let c = self.cfg.borrow();
+        if c.fastfetch.preset.is_empty() { return; }
+        if let Err(e) = fetch::write(&c.fastfetch, &theme::target(&c)) { eprintln!("flakes: fastfetch config: {e}"); }
     }
 
     /// The mouse cursor, for Hyprland and the GTK apps.
@@ -1396,6 +1403,7 @@ impl App {
             let target = theme::target(&self.cfg.borrow());
             self.fader.fade_to(target);
             self.apply_windows();
+            self.write_fetch();
         }
     }
 
@@ -1473,6 +1481,7 @@ impl App {
         else if old.bar != new.bar || old.windows != new.windows { self.update_bars(); }
         if old.dock != new.dock { self.place_dock(); self.refresh_hypr(); }
         if old.cursor != new.cursor { self.apply_cursor(); }
+        self.write_fetch();
         if old.weather != new.weather {
             *self.weather.borrow_mut() = weather::cached(&new.weather);
             self.show_weather();
@@ -1785,6 +1794,7 @@ pub fn run() -> Result<(), String> {
     a.refresh_tray();
     a.show_weather();
     a.tick_weather();
+    a.write_fetch();
     // after the cursor Hyprland's own config sets at login
     Timer::single_shot(Duration::from_millis(1500), || if let Some(a) = app() { a.apply_cursor() });
 

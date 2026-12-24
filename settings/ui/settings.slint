@@ -2,7 +2,9 @@
 import { Theme, Icons, Icon, Label } from "../../shell/ui/theme.slint";
 import { WidgetItem, DeskData, CalDay, WeatherDay, WeatherHour } from "../../shell/ui/widgets.slint";
 import { Look, MiniDesk, MiniBar } from "preview.slint";
+import { TermWindow, TermLine, TermRun } from "term.slint";
 import { Switch, Btn, Field, Card, Row, SwitchRow, Range, Pick, Chip, Swatch, Picker } from "parts.slint";
+export { TermLine, TermRun }
 export { Theme, Look, WidgetItem, DeskData, CalDay, WeatherDay, WeatherHour }
 
 export struct PresetItem { name: string, desc: string, look: Look, wall: image, has-wall: bool, on: bool, mine: bool }
@@ -17,6 +19,7 @@ export struct WidgetRow { kind: string, name: string, desc: string, on: bool }
 export struct PlaceItem { name: string, region: string }
 export struct CursorItem { id: string, name: string, on: bool, seen: bool, arrow: image, hand: image, beam: image, busy: image }
 export struct FoundItem { title: string, page: string }
+export struct FetchItem { id: string, name: string, desc: string, on: bool, lines: [TermLine] }
 
 // Everything shown; Rust fills it from ~/.config/flakes/config.toml.
 export global S {
@@ -84,6 +87,24 @@ export global S {
 
     in property <[FoundItem]> results;
 
+    // fastfetch
+    in property <bool> fetch-have: true;
+    in property <[FetchItem]> fetch-presets;
+    in property <[TermLine]> fetch-lines;
+    in property <bool> fetch-own: true;
+    in property <bool> fetch-backup;
+    in property <[Choice]> fetch-logos;
+    in property <bool> fetch-colors: true;
+    in property <bool> fetch-icons: true;
+    // "off", "ours", "yours" (your own start file runs it) or "" (no shell found)
+    in property <string> fetch-start;
+    in property <string> fetch-rc;
+    in property <string> fetch-note;
+    in property <color> term-ink: #dddddd;
+    in property <color> term-paper: #000000;
+    in property <string> term-font: "JetBrainsMono Nerd Font Mono";
+    in property <string> term-name: "kitty";
+
     in property <[AppItem]> pinned;
     in property <[AppItem]> found;
 
@@ -125,7 +146,7 @@ component NavItem inherits Rectangle {
     in property <string> text;
     in property <bool> on;
     callback clicked();
-    height: 40px;
+    height: 37px;
     border-radius: 12px;
     background: on ? Theme.accent.with-alpha(0.18) : ta.has-hover ? #ffffff0d : transparent;
     animate background { duration: Theme.fast; }
@@ -684,6 +705,78 @@ component WidgetsPage inherits Page {
     if root.weathery: Label { text: "Weather and places by Open-Meteo.com"; font-size: 11px; color: Theme.subtext; }
 }
 
+component FetchPage inherits Page {
+    property <int> cols: 4;
+    property <length> w: (self.width - 88px - (cols - 1) * 10px) / cols;
+    title: "Fastfetch";
+    desc: "What fastfetch shows in your terminal.";
+    if !S.fetch-have: Card {
+        title: "Fastfetch is not installed";
+        desc: "Install it with  sudo pacman -S fastfetch  and open this page again.";
+    }
+    if S.fetch-have: TermWindow {
+        lines: S.fetch-lines;
+        size: 12.5px;
+        font: S.term-font;
+        ink: S.term-ink;
+        paper: S.term-paper;
+        name: S.term-name;
+    }
+    if S.fetch-have: Card {
+        title: "Looks";
+        desc: S.fetch-own ? "Yours now: Flakes leaves your fastfetch config alone." : "Flakes writes ~/.config/fastfetch/config.jsonc." + (S.fetch-backup ? " Yours from before is kept, and Your own brings it back." : "");
+        Rectangle {
+            height: ceil((S.fetch-presets.length + 1) / root.cols) * 150px - 10px;
+            Pick {
+                x: 0;
+                y: 0;
+                width: root.w;
+                height: 140px;
+                on: S.fetch-own;
+                clicked => { S.do("fetch-own", ""); }
+                VerticalLayout {
+                    alignment: center;
+                    height: 98px;
+                    spacing: 6px;
+                    Label { text: "Your own"; font-size: 15px; font-weight: 700; horizontal-alignment: center; color: S.fetch-own ? Theme.accent : Theme.text; }
+                    Label { text: S.fetch-backup || S.fetch-own ? "Your config, as you made it" : "fastfetch's own look"; font-size: 11px; color: Theme.subtext; horizontal-alignment: center; }
+                }
+            }
+            for p[i] in S.fetch-presets: Pick {
+                x: mod(i + 1, root.cols) * (root.w + 10px);
+                y: floor((i + 1) / root.cols) * 150px;
+                width: root.w;
+                height: 140px;
+                on: p.on;
+                title: p.name;
+                clicked => { S.do("fetch-preset", p.id); }
+                TermWindow {
+                    height: 100px;
+                    chrome: false;
+                    lines: p.lines;
+                    size: 4.6px;
+                    font: S.term-font;
+                    ink: S.term-ink;
+                    paper: S.term-paper;
+                }
+            }
+        }
+    }
+    if S.fetch-have: Card {
+        Row { title: "Logo"; desc: S.fetch-own ? "Pick a look first." : ""; VerticalLayout { alignment: center; Options { key: "fetch-logo"; options: S.fetch-logos; } } }
+        SwitchRow { title: "Fastfetch icons"; desc: "An icon before every line. They need a Nerd Font (kitty has them built in)."; on: S.fetch-icons; toggled(v) => { S.flag("fetch-icons", v); } }
+        SwitchRow { title: "In your Flakes colours"; desc: "Keys and logo in your accents; they change with the wallpaper."; on: S.fetch-colors; toggled(v) => { S.flag("fetch-colors", v); } }
+        SwitchRow {
+            title: "Show it when a terminal opens";
+            desc: S.fetch-start == "yours" ? "Your " + S.fetch-rc + " already does this." : S.fetch-start == "" ? "Your shell is not zsh, bash or fish." : "Adds a line at the end of your " + S.fetch-rc + ".";
+            on: S.fetch-start == "ours" || S.fetch-start == "yours";
+            toggled(v) => { if S.fetch-start == "off" || S.fetch-start == "ours" { S.flag("fetch-start", v); } }
+        }
+        Row { title: "Try it"; desc: "A new terminal with fastfetch in it."; VerticalLayout { alignment: center; Btn { text: "Open a terminal"; has-icon: true; icon: Icons.terminal; clicked => { S.do("fetch-try", ""); } } } }
+        if S.fetch-note != "": Label { text: S.fetch-note; color: Theme.warn; font-size: 12px; wrap: word-wrap; }
+    }
+}
+
 component AppChoice inherits VerticalLayout {
     in property <string> title;
     in property <string> desc;
@@ -761,7 +854,7 @@ export component Settings inherits Window {
     preferred-width: 1180px;
     preferred-height: 780px;
     min-width: 900px;
-    min-height: 620px;
+    min-height: 700px;
     background: Theme.base;
     default-font-family: Theme.font;
     in-out property <string> page: "Look";
@@ -818,7 +911,7 @@ export component Settings inherits Window {
                     for n in root.query != "" ? [] : [
                         { id: "Look", icon: Icons.sparkles }, { id: "Colours", icon: Icons.palette }, { id: "Bar", icon: Icons.bar },
                         { id: "Dock", icon: Icons.dock }, { id: "Windows", icon: Icons.window }, { id: "Cursor", icon: Icons.cursor }, { id: "Wallpapers", icon: Icons.picture },
-                        { id: "Widgets", icon: Icons.widgets }, { id: "Apps", icon: Icons.terminal }, { id: "Share", icon: Icons.share }, { id: "Keys", icon: Icons.keyboard },
+                        { id: "Widgets", icon: Icons.widgets }, { id: "Fastfetch", icon: Icons.fetch }, { id: "Apps", icon: Icons.terminal }, { id: "Share", icon: Icons.share }, { id: "Keys", icon: Icons.keyboard },
                     ]: NavItem { icon: n.icon; text: n.id; on: root.page == n.id; clicked => { root.go(n.id); } }
                     Rectangle { vertical-stretch: 1; }
                     Label { text: "Flakes " + S.version; font-size: 11px; color: Theme.subtext; horizontal-alignment: center; }
@@ -836,6 +929,7 @@ export component Settings inherits Window {
                 if root.page == "Cursor": CursorPage { }
                 if root.page == "Wallpapers": WallpapersPage { }
                 if root.page == "Widgets": WidgetsPage { }
+                if root.page == "Fastfetch": FetchPage { }
                 if root.page == "Apps": AppsPage { }
                 if root.page == "Share": SharePage { }
                 if root.page == "Keys": KeysPage { }

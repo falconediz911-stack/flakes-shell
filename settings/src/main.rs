@@ -29,6 +29,10 @@ mod weather;
 #[allow(dead_code)]
 mod desk;
 mod cursor;
+#[path = "../../shell/src/fetch.rs"]
+#[allow(dead_code)]
+mod fetch;
+mod term;
 
 use config::{Config, Preset};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -92,6 +96,9 @@ const INDEX: &[(&str, &str, &str)] = &[
     ("Arrange widgets", "Widgets", "move drag resize"),
     ("Terminal", "Apps", "kitty ghostty default"), ("File manager", "Apps", "dolphin files default"), ("Browser", "Apps", "firefox chrome default"),
     ("Share your rice", "Share", "export backup file"), ("Import a rice", "Share", "friend file"), ("Keybinds", "Keys", "shortcuts keyboard super"),
+    ("Fastfetch", "Fastfetch", "neofetch pfetch system info terminal"), ("Fastfetch logo", "Fastfetch", "arch nanoos snowflake banner distro small"), ("Fastfetch icons", "Fastfetch", "nerd font symbols"),
+    ("Fastfetch box", "Fastfetch", "frame boxed"),
+    ("Fastfetch when a terminal opens", "Fastfetch", "zshrc bashrc fish start"),
 ];
 
 /// Titles first, then the other words; every typed word has to be there.
@@ -157,6 +164,9 @@ struct App {
     place_timer: Timer,
     cursors: RefCell<Vec<(String, Vec<Image>)>>,
     user: RefCell<String>,
+    term: RefCell<term::Colors>,
+    fetch_gen: Cell<u64>,
+    fetch_timer: Timer,
 }
 
 thread_local! { static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) }; }
@@ -198,6 +208,7 @@ impl App {
         *self.cfg.borrow_mut() = now;
         self.show_wall(w);
         self.refresh();
+        if self.ui.get_page() == "Fastfetch" { self.fetch_soon(); }
     }
 
     fn note(&self, text: &str) {
@@ -324,6 +335,77 @@ impl App {
             g.set_pinned(model(pinned));
             g.set_found(model(found));
         }
+    }
+
+    /// Writes the fastfetch config for the chosen look, and shows it.
+    fn write_fetch(self: &Rc<Self>) {
+        let c = self.cfg.borrow().clone();
+        if let Err(e) = fetch::write(&c.fastfetch, &theme::target(&c)) { self.note(&format!("Could not write the fastfetch config: {e}")); }
+        self.load_fetch();
+    }
+
+    fn fetch_soon(self: &Rc<Self>) {
+        self.fetch_timer.start(TimerMode::SingleShot, Duration::from_millis(250), || if let Some(a) = app() { a.load_fetch() });
+    }
+
+    /// The Fastfetch page: its switches now, the previews when fastfetch has
+    /// run (on a worker: nine times, a few ms each).
+    fn load_fetch(self: &Rc<Self>) {
+        let c = self.cfg.borrow().clone();
+        let g = self.ui.global::<S>();
+        let have = sys::have("fastfetch");
+        g.set_fetch_have(have);
+        g.set_fetch_own(c.fastfetch.preset.is_empty());
+        g.set_fetch_backup(fetch::backup().is_file());
+        g.set_fetch_colors(c.fastfetch.colors);
+        g.set_fetch_icons(c.fastfetch.icons);
+        let nanoos = fetch::nanoos_logo().is_some();
+        g.set_fetch_logos(model(fetch::LOGOS.iter().filter(|l| l.0 != "nanoos" || nanoos)
+            .map(|(i, n)| Choice { id: s(i), name: s(n), on: *i == c.fastfetch.logo }).collect()));
+        g.set_fetch_start(s(match fetch::on_start() { fetch::OnStart::NoShell => "", fetch::OnStart::Off => "off", fetch::OnStart::Ours => "ours", fetch::OnStart::Yours => "yours" }));
+        let sh = std::env::var("SHELL").unwrap_or_default();
+        g.set_fetch_rc(s(match sh.rsplit('/').next().unwrap_or("") { "zsh" => ".zshrc", "bash" => ".bashrc", "fish" => "config.fish", _ => "" }));
+        let tc = self.term.borrow().clone();
+        let ink = |x: term::Rgb| slint::Color::from_rgb_u8(x[0], x[1], x[2]);
+        g.set_term_ink(ink(tc.fg));
+        g.set_term_paper(slint::Color::from_argb_u8((tc.opacity.max(0.82) * 255.0) as u8, tc.bg[0], tc.bg[1], tc.bg[2]));
+        let name = c.apps.terminal.split_whitespace().next().unwrap_or("terminal").rsplit('/').next().unwrap_or("terminal").to_string();
+        g.set_term_name(s(&name));
+        if !have { return; }
+        let gen = self.fetch_gen.get() + 1;
+        self.fetch_gen.set(gen);
+        let pal = theme::target(&c);
+        std::thread::spawn(move || {
+            let dir = config::cache_dir().join("fastfetch");
+            let _ = std::fs::create_dir_all(&dir);
+            let logo = fetch::nanoos_logo();
+            let mut shown: Vec<(String, String)> = vec![];
+            for (id, _, _) in fetch::PRESETS {
+                let f = config::FetchCfg { preset: id.to_string(), ..c.fastfetch.clone() };
+                let file = dir.join(format!("{id}.jsonc"));
+                let _ = std::fs::write(&file, fetch::config(&f, &pal, logo.as_ref()));
+                shown.push((id.to_string(), run_fetch(&file, &name)));
+            }
+            // what fastfetch shows now
+            let now = if !c.fastfetch.preset.is_empty() {
+                shown.iter().find(|x| x.0 == c.fastfetch.preset).map(|x| x.1.clone()).unwrap_or_default()
+            } else {
+                let own = if fetch::ours() { fetch::backup() } else { fetch::path() };
+                let file = if own.is_file() { own } else { let f = dir.join("none.jsonc"); let _ = std::fs::write(&f, "{}"); f };
+                run_fetch(&file, &name)
+            };
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(a) = app() else { return };
+                if a.fetch_gen.get() != gen { return; }
+                let tc = a.term.borrow().clone();
+                let g = a.ui.global::<S>();
+                let cur = a.cfg.borrow().fastfetch.preset.clone();
+                g.set_fetch_lines(lines(&now, &tc));
+                g.set_fetch_presets(model(fetch::PRESETS.iter().zip(&shown).map(|((id, n, d), (_, out))| FetchItem {
+                    id: s(id), name: s(n), desc: s(d), on: cur == *id, lines: lines(out, &tc),
+                }).collect()));
+            });
+        });
     }
 
     /// The widgets page: the list, and the options of the picked one.
@@ -467,7 +549,20 @@ impl App {
                 let k = self.ui.global::<S>().get_pick().to_string();
                 self.set(|c| c.widgets.edit(&k, |w| w.color = h.to_string()));
             },
-            "page" => { if arg == "Wallpapers" { self.load_walls(); } if arg == "Share" { self.fill_rices(); } }
+            "page" => { if arg == "Wallpapers" { self.load_walls(); } if arg == "Share" { self.fill_rices(); } if arg == "Fastfetch" { self.load_fetch(); } }
+            "fetch-preset" => { self.set(|c| c.fastfetch.preset = arg.into()); self.write_fetch(); }
+            "fetch-own" => {
+                self.set(|c| c.fastfetch.preset = String::new());
+                if let Err(e) = fetch::restore() { self.note(&format!("Could not put your config back: {e}")); }
+                self.load_fetch();
+            }
+            "fetch-try" => {
+                let term = self.cfg.borrow().apps.terminal.clone();
+                let bin = term.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
+                // kitty runs what follows; the others want -e
+                let run = if bin == "kitty" { format!("{term} --hold fastfetch") } else { format!("{term} -e sh -c 'fastfetch; exec \"$SHELL\"'") };
+                hypr::exec(&run);
+            }
             "preset" => if let Some(p) = config::find_preset(arg) {
                 self.set(|c| c.apply_preset(&p));
                 if !p.wallpaper.is_empty() { self.show_wall(p.wallpaper.clone()); }
@@ -549,6 +644,13 @@ impl App {
         g.on_flag(|k, v| if let Some(a) = app() {
             let k = k.to_string();
             let pick = a.ui.global::<S>().get_pick().to_string();
+            if k == "fetch-colors" { a.set(|c| c.fastfetch.colors = v); a.write_fetch(); return; }
+            if k == "fetch-icons" { a.set(|c| c.fastfetch.icons = v); a.write_fetch(); return; }
+            if k == "fetch-start" {
+                if let Err(e) = fetch::set_on_start(v) { a.note(&format!("Could not change your shell's start file: {e}")); }
+                a.load_fetch();
+                return;
+            }
             if let Some(kind) = k.strip_prefix("widget:") { a.set(|c| c.widgets.edit(kind, |w| w.on = v)); return; }
             if k == "fahrenheit" { a.set(|c| c.weather.fahrenheit = v); a.load_weather(); a.refresh(); return; }
             const OF_WINDOWS: &[&str] = &["accent-border", "round-windows", "shadow"];
@@ -591,6 +693,7 @@ impl App {
             let pick = a.ui.global::<S>().get_pick().to_string();
             a.set(|c| match k.as_str() {
                 "w-style" => c.widgets.edit(&pick, |w| w.style = v), "w-back" => c.widgets.edit(&pick, |w| w.back = v), "w-ink" => c.widgets.edit(&pick, |w| w.color = v),
+                "fetch-logo" => c.fastfetch.logo = v,
                 "cursor" => c.cursor.theme = v, "anim" => { c.windows.take_over(hypr::option); c.windows.anim = v } "layout" => { c.windows.take_over(hypr::option); c.windows.layout = v }
                 "style" => c.bar.style = v, "edge" => c.bar.position = v, "dock" => c.dock.mode = v,
                 // an empty command would leave the key dead
@@ -606,6 +709,31 @@ impl App {
         self.ui.on_leave(|| { if let Some(a) = app() { a.save_now(); } let _ = slint::quit_event_loop(); });
         self.ui.window().on_close_requested(|| { if let Some(a) = app() { a.save_now(); } let _ = slint::quit_event_loop(); slint::CloseRequestResponse::HideWindow });
     }
+}
+
+/// fastfetch with this config, in colour, as wide as a terminal.
+fn run_fetch(file: &std::path::Path, terminal: &str) -> String {
+    // from your shell (without its start files), so fastfetch sees that one
+    let sh = std::env::var("SHELL").unwrap_or_default();
+    let (shell, flags): (&str, &[&str]) = match sh.rsplit('/').next().unwrap_or("") {
+        "zsh" => (&sh, &["-f", "-c"]), "bash" => (&sh, &["--norc", "--noprofile", "-c"]), "fish" => (&sh, &["--no-config", "-c"]), _ => ("sh", &["-c"]),
+    };
+    let out = Command::new(shell).args(flags).arg("fastfetch -c \"$0\" --pipe false; true").arg(file).env("COLUMNS", "110").env_remove("TERM")
+        .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
+    let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    // fastfetch sees Flakes Settings as the terminal here
+    text.replace("flakes-settings", terminal)
+}
+
+/// The terminal drawing of what fastfetch printed.
+fn lines(out: &str, tc: &term::Colors) -> ModelRc<TermLine> {
+    let col = |x: term::Rgb| slint::Color::from_rgb_u8(x[0], x[1], x[2]);
+    model(term::parse(out, &tc.palette).into_iter().take(40).map(|l| TermLine {
+        runs: model(l.into_iter().map(|r| {
+            let fg = col(r.fg.unwrap_or(tc.fg));
+            TermRun { col: r.col as i32, cols: r.text.chars().count() as i32, text: s(&r.text), fg: if r.dim { fg.with_alpha(0.6) } else { fg }, bg: col(r.bg.unwrap_or(tc.bg)), has_bg: r.bg.is_some(), bold: r.bold }
+        }).collect()),
+    }).collect())
 }
 
 fn own_windows() -> config::WindowsCfg {
@@ -694,7 +822,7 @@ fn main() -> Result<(), slint::PlatformError> {
         wall: RefCell::new(String::new()), thumbs: RefCell::new(HashMap::new()), walls: walls.clone(), wall_gen: Cell::new(0),
         colors: Cell::new(theme::wallpaper_palette()), own: RefCell::new(own_windows()),
         items: Rc::new(VecModel::from(desk::items(&cfg.widgets))), weather: RefCell::new(None), places: RefCell::new(vec![]), place_gen: Cell::new(0), place_timer: Timer::default(),
-        cursors: RefCell::new(vec![]), user: RefCell::new(String::new()),
+        cursors: RefCell::new(vec![]), user: RefCell::new(String::new()), term: RefCell::new(term::kitty()), fetch_gen: Cell::new(0), fetch_timer: Timer::default(),
         apps: RefCell::new(vec![]), icons: RefCell::new(None), query: RefCell::new(String::new()), fonts: RefCell::new(vec![]),
         cfg: RefCell::new(cfg),
     });

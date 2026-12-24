@@ -7,6 +7,7 @@ mod clip;
 mod config;
 mod desk;
 mod digits;
+mod fetch;
 mod hypr;
 mod ipc;
 mod notify;

@@ -277,6 +277,20 @@ pub struct WeatherCfg {
     pub fahrenheit: bool,
 }
 
+/// Fastfetch (see fetch.rs). An empty preset leaves your config alone.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct FetchCfg {
+    pub preset: String,
+    /// "" = the preset's own
+    pub logo: String,
+    /// in the Flakes colours, which follow the wallpaper
+    pub colors: bool,
+    /// a Nerd Font icon before every line
+    pub icons: bool,
+}
+impl Default for FetchCfg { fn default() -> Self { FetchCfg { preset: String::new(), logo: String::new(), colors: true, icons: true } } }
+
 /// The mouse cursor. An empty theme leaves it alone.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -318,6 +332,7 @@ pub struct Config {
     pub widgets: WidgetsCfg,
     pub weather: WeatherCfg,
     pub cursor: CursorCfg,
+    pub fastfetch: FetchCfg,
     pub wallpaper: WallCfg,
     pub apps: AppsCfg,
 }
