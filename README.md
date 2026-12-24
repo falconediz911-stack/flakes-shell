@@ -58,6 +58,59 @@ setup away.
 Made for Hyprland 0.57 (the Lua config). Most of the tools above are optional:
 what is missing is simply not shown.
 
+### NixOS
+
+The repository is a Nix flake. In your system's `flake.nix`:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # private for now: git+ssh uses your SSH key for GitHub
+    flakes-shell.url = "git+ssh://git@github.com/falconediz911-stack/flakes-shell";
+    flakes-shell.inputs.nixpkgs.follows = "nixpkgs";
+  };
+
+  outputs = { nixpkgs, flakes-shell, ... }: {
+    nixosConfigurations.my-pc = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        flakes-shell.nixosModules.default
+        { programs.flakes.enable = true; }
+      ];
+    };
+  };
+}
+```
+
+`programs.flakes.enable` brings Hyprland, the **Hyprland (Flakes)** login
+entry, the lock screen's password check (PAM), and the fonts. The first login
+writes your Flakes config, like `flakes-install` does on other systems. The
+network, Bluetooth, sound and power parts of the quick settings use the
+services you have (`networking.networkmanager`, `hardware.bluetooth`,
+`services.pipewire`, `services.power-profiles-daemon`).
+
+With Home Manager, the settings can live in Nix too:
+
+```nix
+{
+  imports = [ flakes-shell.homeManagerModules.default ];
+  programs.flakes = {
+    enable = true;
+    settings = {
+      bar = { style = "dynamic"; position = "top"; };
+      fastfetch = { preset = "box"; logo = "banner"; };
+    };
+  };
+}
+```
+
+They are written to `~/.config/flakes/config.toml` whenever they change in
+Nix; Flakes Settings can still change things in between.
+
+Just the package: `nix run git+ssh://git@github.com/falconediz911-stack/flakes-shell#flakes-settings`
+or `nix build`. `nix develop` gives a shell with everything to work on it.
+
 ## Keys
 
 | | |

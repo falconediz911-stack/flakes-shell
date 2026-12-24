@@ -4,4 +4,8 @@ export PATH="$HOME/.local/bin:$PATH"
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/flakes.lua"
 # first login: write this user's Flakes config (keeps any Hyprland config)
 [ -f "$cfg" ] || flakes-install --setup-user >/dev/null 2>&1
-exec start-hyprland -- --config "$cfg"
+# start-hyprland watches over Hyprland (Hyprland 0.53 and newer)
+if command -v start-hyprland >/dev/null 2>&1; then
+    exec start-hyprland -- --config "$cfg"
+fi
+exec Hyprland --config "$cfg"

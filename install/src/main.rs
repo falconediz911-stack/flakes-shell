@@ -11,7 +11,7 @@ mod config;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style, Stylize};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Gauge, Paragraph, Wrap};
 use ratatui::Frame;
@@ -38,13 +38,10 @@ fn hypr() -> PathBuf { home().join(".config/hypr") }
 
 /// Where Flakes keeps its files: the package, or the source tree when testing.
 fn data() -> PathBuf {
-    if let Ok(d) = std::env::var("FLAKES_DATA") { return d.into(); }
-    let local = home().join(".local/share/flakes");
-    if local.join("hypr/init.lua").exists() { return local; }
-    let sys = PathBuf::from("/usr/share/flakes");
-    if sys.join("hypr/init.lua").exists() { return sys; }
+    if let Some(d) = config::data_dirs().into_iter().find(|d| d.join("hypr/init.lua").exists()) { return d; }
     // target/release/flakes-install → the source tree
-    std::env::current_exe().ok().and_then(|e| e.ancestors().nth(3).map(|p| p.join("data"))).filter(|p| p.join("hypr/init.lua").exists()).unwrap_or(sys)
+    std::env::current_exe().ok().and_then(|e| e.ancestors().nth(3).map(|p| p.join("data"))).filter(|p| p.join("hypr/init.lua").exists())
+        .unwrap_or_else(|| PathBuf::from("/usr/share/flakes"))
 }
 
 fn have(cmd: &str) -> bool {
@@ -131,9 +128,12 @@ fn steps(o: &Opts, f: &Found) -> Vec<Step> {
     v.extend([Step::FlakesLua, Step::Config]);
     // without a package, flakes-install puts the system files in place itself
     if needs_system() { v.push(Step::System); }
-    if o.hide_plain { v.push(Step::HidePlain); }
-    if o.login_theme { v.push(Step::LoginTheme); }
-    if o.monolith_entry && f.monolith { v.push(Step::MonolithEntry); }
+    // on NixOS, /usr and the login screen are the system configuration's
+    if !config::nixos() {
+        if o.hide_plain { v.push(Step::HidePlain); }
+        if o.login_theme { v.push(Step::LoginTheme); }
+        if o.monolith_entry && f.monolith { v.push(Step::MonolithEntry); }
+    }
     v
 }
 
@@ -148,6 +148,8 @@ fn session_text() -> String {
 }
 
 fn needs_system() -> bool {
+    // NixOS: programs.flakes.enable in the NixOS module does this part
+    if config::nixos() { return false; }
     let cur = std::fs::read_to_string("/usr/share/wayland-sessions/hyprland-flakes.desktop").unwrap_or_default();
     // a package ships them; else they must match this install
     !(cur.contains("Exec=flakes-session") || cur == session_text())
@@ -304,9 +306,9 @@ impl App {
         vec![
             ("Use my Hyprland settings (hyprland.lua, without Monolith's line)".into(), self.opts.use_mine, f.hypr_lua),
             ("Copy my monitors, keyboard and cursor from Monolith".into(), self.opts.copy_monolith, f.monolith),
-            ("Hide the plain \"Hyprland\" login entries".into(), self.opts.hide_plain, true),
-            ("NanoOS login screen theme".into(), self.opts.login_theme, true),
-            ("Keep a \"Hyprland (Monolith)\" login entry".into(), self.opts.monolith_entry, f.monolith),
+            ("Hide the plain \"Hyprland\" login entries".into(), self.opts.hide_plain, !config::nixos()),
+            ("NanoOS login screen theme".into(), self.opts.login_theme, !config::nixos()),
+            ("Keep a \"Hyprland (Monolith)\" login entry".into(), self.opts.monolith_entry, f.monolith && !config::nixos()),
             (format!("Preset  ◀ {pname} ▶"), true, true),
         ]
     }
@@ -335,11 +337,15 @@ impl App {
                 let mut lines = vec![
                     Line::from(""),
                     check(fd.hyprland.is_some(), fd.hyprland.clone().unwrap_or_else(|| "Hyprland".into()), if fd.hyprland.is_some() { "" } else { "install hyprland first" }),
-                    check(fd.flakes, "Flakes is installed".into(), if fd.flakes { "flakes, flakes-wall, flakes-lock" } else { "sudo pacman -S flakes" }),
+                    check(fd.flakes, "Flakes is installed".into(), if fd.flakes { "flakes, flakes-wall, flakes-lock" } else if config::nixos() { "programs.flakes.enable = true;" } else { "run ./install.sh" }),
                     check(true, if fd.monolith { "Monolith found".into() } else { "No other shell found".into() }, if fd.monolith { "it stays, with its own login entry" } else { "" }),
                     check(true, format!("Your wallpapers: {} pictures, {} videos", fd.pictures, fd.videos), "they show up next to the NanoOS ones"),
                 ];
                 if fd.configured { lines.push(check(true, "Flakes is already set up".into(), "running this again refreshes it")); }
+                if config::nixos() {
+                    let module = std::path::Path::new("/run/current-system/sw/share/wayland-sessions/hyprland-flakes.desktop").exists();
+                    lines.push(check(module, "NixOS".into(), if module { "the login entry and lock screen come from programs.flakes" } else { "add programs.flakes.enable = true; to your configuration" }));
+                }
                 lines.extend([Line::from(""), Line::from("  Flakes gets its own login entry, \"Hyprland (Flakes)\". Nothing of yours is"), Line::from("  removed, and ~/.config/hypr is backed up first.")]);
                 f.render_widget(Paragraph::new(lines).block(panel("Welcome")).wrap(Wrap { trim: false }), body);
                 keys(f, foot, "Enter  next      u  uninstall      q  quit");
@@ -399,7 +405,8 @@ impl App {
 
 fn new_app() -> App {
     let found = look();
-    let opts = Opts { use_mine: found.hypr_lua, copy_monolith: found.monolith, hide_plain: true, login_theme: true, monolith_entry: found.monolith, preset: 0 };
+    let nix = config::nixos();
+    let opts = Opts { use_mine: found.hypr_lua, copy_monolith: found.monolith, hide_plain: !nix, login_theme: !nix, monolith_entry: found.monolith && !nix, preset: 0 };
     App { screen: Screen::Welcome, found, opts, cursor: 0, plan: vec![], results: vec![], current: 0, started: Instant::now(), quit: false }
 }
 

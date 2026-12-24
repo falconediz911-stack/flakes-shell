@@ -1298,7 +1298,8 @@ impl App {
         if self.carousel.get_open() { self.carousel.set_open(false); close_later(&self.carousel); return; }
         fw::set_output(self.carousel.window(), focused_output());
         let cur = wall::current(&self.cfg.borrow());
-        let tab = if cur.starts_with("live:") { 3 } else if cur.starts_with("/usr/share") { 0 }
+        let ours = config::data_dirs().iter().any(|d| std::path::Path::new(&cur).starts_with(d)) || cur.starts_with("/usr/share");
+        let tab = if cur.starts_with("live:") { 3 } else if ours { 0 }
             else if ["mp4", "webm", "mkv", "mov", "gif"].iter().any(|e| cur.to_lowercase().ends_with(e)) { 2 } else if cur.is_empty() { 0 } else { 1 };
         self.carousel.set_tab(tab);
         self.load_tab(tab);

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, GraphicsAPI, Image, RenderingState, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_char, c_void, CStr};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;

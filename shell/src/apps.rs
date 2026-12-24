@@ -201,7 +201,9 @@ impl Icons {
             }
             for (k, v) in here { self.index.entry(k).or_insert(v); }
         }
-        for px in ["/usr/share/pixmaps"] {
+        let mut pixmaps: Vec<PathBuf> = data_dirs().iter().map(|d| d.join("pixmaps")).collect();
+        pixmaps.dedup();
+        for px in pixmaps {
             if let Ok(rd) = std::fs::read_dir(px) {
                 for e in rd.flatten() {
                     if let Some(stem) = e.path().file_stem().map(|x| x.to_string_lossy().into_owned()) {

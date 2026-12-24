@@ -16,6 +16,26 @@ pub fn cache_dir() -> PathBuf {
     d
 }
 
+/// Where Flakes' own files are (wallpapers, live wallpaper pictures, the
+/// Hyprland config): $FLAKES_DATA, ~/.local/share/flakes, then flakes/ in the
+/// system's data folders ($XDG_DATA_DIRS: /usr/share, or on NixOS
+/// /run/current-system/sw/share and the profiles).
+pub fn data_dirs() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = vec![];
+    if let Ok(d) = std::env::var("FLAKES_DATA") { if !d.is_empty() { v.push(d.into()); } }
+    v.push(std::env::var("XDG_DATA_HOME").ok().filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join(".local/share")).join("flakes"));
+    let sys = std::env::var("XDG_DATA_DIRS").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    v.extend(sys.split(':').filter(|s| !s.is_empty()).map(|d| PathBuf::from(d).join("flakes")));
+    v.push("/usr/share/flakes".into());
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|p| seen.insert(p.clone()));
+    v
+}
+
+/// NixOS: the system part (login entry, lock screen password check) comes
+/// from its module, not from flakes-install.
+pub fn nixos() -> bool { std::path::Path::new("/etc/NIXOS").exists() }
+
 pub fn expand(p: &str) -> PathBuf {
     if let Some(rest) = p.strip_prefix("~/") { home().join(rest) } else { PathBuf::from(p) }
 }
@@ -519,6 +539,17 @@ mod tests {
         assert_eq!(c.preset, "Midnight");
         assert_eq!(c.dock.pinned, vec!["x".to_string()]);
         assert_eq!(c.wallpaper.current, "live:aurora");
+    }
+    #[test]
+    fn data_dirs_in_order() {
+        std::env::set_var("FLAKES_DATA", "/nix/store/x-flakes/share/flakes");
+        std::env::set_var("XDG_DATA_DIRS", "/run/current-system/sw/share:/usr/share");
+        let d = data_dirs();
+        assert_eq!(d[0], PathBuf::from("/nix/store/x-flakes/share/flakes"));
+        assert!(d.contains(&PathBuf::from("/run/current-system/sw/share/flakes")));
+        // /usr/share/flakes once
+        assert_eq!(d.iter().filter(|p| **p == PathBuf::from("/usr/share/flakes")).count(), 1);
+        std::env::remove_var("FLAKES_DATA");
     }
     #[test]
     fn partial_config_uses_defaults() {

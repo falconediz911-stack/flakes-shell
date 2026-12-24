@@ -10,7 +10,17 @@ pub struct Theme { pub id: String, pub shapes: Vec<Option<Pixels>> }
 
 fn dirs() -> Vec<PathBuf> {
     let h = crate::config::home();
-    vec![h.join(".local/share/icons"), h.join(".icons"), "/usr/local/share/icons".into(), "/usr/share/icons".into()]
+    let mut v = vec![h.join(".local/share/icons"), h.join(".icons")];
+    // NixOS keeps them in the profiles; XCURSOR_PATH says where
+    for var in ["XCURSOR_PATH", "XDG_DATA_DIRS"] {
+        for d in std::env::var(var).unwrap_or_default().split(':').filter(|d| !d.is_empty()) {
+            v.push(if var == "XDG_DATA_DIRS" { PathBuf::from(d).join("icons") } else { PathBuf::from(d) });
+        }
+    }
+    v.extend(["/usr/local/share/icons".into(), "/usr/share/icons".into()]);
+    let mut seen = HashSet::new();
+    v.retain(|p| seen.insert(p.clone()));
+    v
 }
 
 /// Arrow, hand, text and busy, under the names the themes use.
