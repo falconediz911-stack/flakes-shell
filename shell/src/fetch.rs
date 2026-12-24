@@ -3,7 +3,7 @@
 //! they change). The config that was there before is kept next to it, and
 //! "Your own" puts it back.
 
-use crate::config::{config_dir, home, FetchCfg};
+use crate::config::{config_dir, home, in_nix_store, real, FetchCfg};
 use crate::theme::{Palette, Rgb};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -132,8 +132,7 @@ fn dots() -> String { (1..=7).chain([0]).map(|i| format!("\u{1b}[3{i}m● ")).co
 fn icon(kind: &str) -> &'static str {
     match kind {
         "title" | "user" => "\u{f007}",
-        // the Arch logo on Arch and its family, else Tux
-        "os" => if arch_like() { "\u{f303}" } else { "\u{f17c}" },
+        "os" => distro_icon(&std::fs::read_to_string("/etc/os-release").unwrap_or_default()),
         "kernel" => "\u{f17c}", "host" => "\u{f108}", "uptime" => "\u{f0150}", "packages" => "\u{f03d6}",
         "shell" => "\u{f120}", "wm" => "\u{f2d0}", "de" | "desktop" => "\u{f056e}", "terminal" => "\u{e795}",
         "font" | "terminalfont" => "\u{f031}", "display" => "\u{f0379}", "theme" | "wmtheme" => "\u{f1fc}", "icons" => "\u{f03e}",
@@ -144,9 +143,10 @@ fn icon(kind: &str) -> &'static str {
     }
 }
 
-fn arch_like() -> bool {
-    std::fs::read_to_string("/etc/os-release").unwrap_or_default().lines()
-        .any(|l| (l.starts_with("ID=") || l.starts_with("ID_LIKE=")) && l.contains("arch"))
+/// The snowflake of NixOS, the Arch logo for Arch and its family, else Tux.
+fn distro_icon(os_release: &str) -> &'static str {
+    let is = |name: &str| os_release.lines().any(|l| (l.starts_with("ID=") || l.starts_with("ID_LIKE=")) && l.contains(name));
+    if is("nixos") { "\u{f313}" } else if is("arch") { "\u{f303}" } else { "\u{f17c}" }
 }
 
 /// How the lines of a look are written: its colours, and icons or not.
@@ -328,12 +328,16 @@ pub fn ours() -> bool { std::fs::read_to_string(path()).is_ok_and(|s| s.starts_w
 pub fn write(cfg: &FetchCfg, p: &Palette) -> std::io::Result<bool> {
     if cfg.preset.is_empty() { return Ok(false); }
     let text = config(cfg, p, nanoos_logo().as_ref());
-    let to = std::fs::canonicalize(path()).unwrap_or_else(|_| path());
+    let to = real(&path());
     let now = std::fs::read_to_string(&to).ok();
     if now.as_deref() == Some(text.as_str()) { return Ok(false); }
     std::fs::create_dir_all(dir())?;
     // a config of someone else (you, another shell): keep it
-    if now.as_ref().is_some_and(|s| !s.starts_with(MARK)) { std::fs::copy(&to, backup())?; }
+    if let Some(s) = now.as_ref().filter(|s| !s.starts_with(MARK)) {
+        // a new file: copying would keep the read-only mode of one from the Nix store
+        let _ = std::fs::remove_file(backup());
+        std::fs::write(backup(), s)?;
+    }
     let tmp = to.with_extension(format!("jsonc.{}", std::process::id()));
     std::fs::write(&tmp, &text)?;
     std::fs::rename(&tmp, &to)?;
@@ -343,7 +347,7 @@ pub fn write(cfg: &FetchCfg, p: &Palette) -> std::io::Result<bool> {
 /// "Your own": the config from before Flakes, or none (fastfetch's own look).
 pub fn restore() -> std::io::Result<()> {
     if !ours() { return Ok(()); }
-    let to = std::fs::canonicalize(path()).unwrap_or_else(|_| path());
+    let to = real(&path());
     if backup().is_file() { std::fs::rename(backup(), &to) } else { std::fs::remove_file(&to) }
 }
 
@@ -415,8 +419,11 @@ pub fn set_on_start(on: bool) -> std::io::Result<()> {
     if new == text { return Ok(()); }
     if let Some(d) = p.parent() { std::fs::create_dir_all(d)?; }
     let to = std::fs::canonicalize(&p).unwrap_or(p);
+    if in_nix_store(&to) { return Err(std::io::Error::other("it comes from Nix; add fastfetch to it there")); }
     let tmp = to.with_extension(format!("flakes.{}", std::process::id()));
     std::fs::write(&tmp, new)?;
+    // as private as it was
+    if let Ok(m) = std::fs::metadata(&to) { std::fs::set_permissions(&tmp, m.permissions())?; }
     std::fs::rename(&tmp, &to)
 }
 
@@ -452,6 +459,12 @@ mod tests {
             n += 1;
         }
         n
+    }
+    #[test]
+    fn distro_icons() {
+        assert_eq!(distro_icon("NAME=NixOS\nID=nixos\n"), "\u{f313}");
+        assert_eq!(distro_icon("ID=nanoos\nID_LIKE=arch\n"), "\u{f303}");
+        assert_eq!(distro_icon("ID=debian\n"), "\u{f17c}");
     }
     #[test]
     fn the_box_closes() {

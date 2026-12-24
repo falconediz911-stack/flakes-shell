@@ -19,13 +19,17 @@ pub fn cache_dir() -> PathBuf {
 /// Where Flakes' own files are (wallpapers, live wallpaper pictures, the
 /// Hyprland config): $FLAKES_DATA, ~/.local/share/flakes, then flakes/ in the
 /// system's data folders ($XDG_DATA_DIRS: /usr/share, or on NixOS
-/// /run/current-system/sw/share and the profiles).
+/// /run/current-system/sw/share and the profiles), then next to this program.
+/// The Nix store comes late on purpose: its paths change with every update,
+/// and these end up in your config (the wallpaper).
 pub fn data_dirs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = vec![];
     if let Ok(d) = std::env::var("FLAKES_DATA") { if !d.is_empty() { v.push(d.into()); } }
     v.push(std::env::var("XDG_DATA_HOME").ok().filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join(".local/share")).join("flakes"));
     let sys = std::env::var("XDG_DATA_DIRS").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     v.extend(sys.split(':').filter(|s| !s.is_empty()).map(|d| PathBuf::from(d).join("flakes")));
+    // PREFIX/bin/flakes -> PREFIX/share/flakes
+    if let Some(p) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.join("share/flakes"))) { v.push(p); }
     v.push("/usr/share/flakes".into());
     let mut seen = std::collections::HashSet::new();
     v.retain(|p| seen.insert(p.clone()));
@@ -35,6 +39,14 @@ pub fn data_dirs() -> Vec<PathBuf> {
 /// NixOS: the system part (login entry, lock screen password check) comes
 /// from its module, not from flakes-install.
 pub fn nixos() -> bool { std::path::Path::new("/etc/NIXOS").exists() }
+
+/// The file to write for `p`, which may be a link: a linked dotfile stays a
+/// link, but one into the Nix store (read-only) is replaced by a file.
+pub fn real(p: &std::path::Path) -> PathBuf {
+    match std::fs::canonicalize(p) { Ok(r) if !in_nix_store(&r) => r, _ => p.to_path_buf() }
+}
+
+pub fn in_nix_store(p: &std::path::Path) -> bool { p.starts_with("/nix/store") }
 
 pub fn expand(p: &str) -> PathBuf {
     if let Some(rest) = p.strip_prefix("~/") { home().join(rest) } else { PathBuf::from(p) }
@@ -382,7 +394,7 @@ impl Config {
             let tmp = config_path().with_extension(format!("toml.{}", std::process::id()));
             if std::fs::write(&tmp, format!("# Flakes settings (also in Flakes Settings). Saved by Flakes.\n{s}")).is_ok() {
                 // a linked file (dotfiles) stays a link
-                let to = std::fs::canonicalize(config_path()).unwrap_or_else(|_| config_path());
+                let to = real(&config_path());
                 if std::fs::rename(&tmp, &to).is_err() { let _ = std::fs::copy(&tmp, &to); let _ = std::fs::remove_file(&tmp); }
             }
         }

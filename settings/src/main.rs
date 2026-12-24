@@ -557,7 +557,7 @@ impl App {
                 self.load_fetch();
             }
             "fetch-try" => {
-                let term = self.cfg.borrow().apps.terminal.clone();
+                let term = sys::terminal(&self.cfg.borrow().apps.terminal);
                 let bin = term.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
                 // kitty runs what follows; the others want -e
                 let run = if bin == "kitty" { format!("{term} --hold fastfetch") } else { format!("{term} -e sh -c 'fastfetch; exec \"$SHELL\"'") };

@@ -23,7 +23,12 @@
       # programs.flakes.enable = true; in your NixOS configuration
       nixosModules.default = import ./nix/nixos.nix self;
       # programs.flakes.settings = { ... }; in Home Manager
-      homeManagerModules.default = import ./nix/home.nix self;
+      homeModules.default = import ./nix/home.nix self;
+
+      # nix flake check: a NixOS machine that logs in to Flakes, locks and unlocks (needs KVM)
+      checks.x86_64-linux.nixos = nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest (
+        import ./nix/test.nix self
+      );
 
       devShells = each (pkgs: {
         default = pkgs.mkShell {

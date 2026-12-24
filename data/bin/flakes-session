@@ -2,8 +2,13 @@
 # The "Hyprland (Flakes)" login entry: Hyprland with ~/.config/hypr/flakes.lua.
 export PATH="$HOME/.local/bin:$PATH"
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/flakes.lua"
-# first login: write this user's Flakes config (keeps any Hyprland config)
-[ -f "$cfg" ] || flakes-install --setup-user >/dev/null 2>&1
+if [ -f "$cfg" ]; then
+    # an updated Flakes may bring new keybinds (flakes/my-keys.lua stays yours)
+    flakes-install --update-user >/dev/null 2>&1
+else
+    # first login: write this user's Flakes config (keeps any Hyprland config)
+    flakes-install --setup-user >/dev/null 2>&1
+fi
 # start-hyprland watches over Hyprland (Hyprland 0.53 and newer)
 if command -v start-hyprland >/dev/null 2>&1; then
     exec start-hyprland -- --config "$cfg"

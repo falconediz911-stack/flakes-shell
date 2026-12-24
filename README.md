@@ -94,7 +94,7 @@ With Home Manager, the settings can live in Nix too:
 
 ```nix
 {
-  imports = [ flakes-shell.homeManagerModules.default ];
+  imports = [ flakes-shell.homeModules.default ];
   programs.flakes = {
     enable = true;
     settings = {

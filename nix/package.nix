@@ -106,7 +106,7 @@ rustPlatform.buildRustPackage {
   postInstall = ''
     install -Dm755 data/bin/flakes-session $out/bin/flakes-session
     mkdir -p $out/share/flakes
-    cp -r data/. $out/share/flakes/
+    cp -r data/hypr data/live data/wallpapers $out/share/flakes/
     install -Dm644 -t $out/share/applications data/applications/*.desktop
     install -Dm644 data/sessions/hyprland-flakes.desktop $out/share/wayland-sessions/hyprland-flakes.desktop
     substituteInPlace $out/share/wayland-sessions/hyprland-flakes.desktop \
@@ -116,9 +116,7 @@ rustPlatform.buildRustPackage {
   postFixup = ''
     for b in ${lib.concatStringsSep " " bins}; do
       patchelf --add-rpath ${lib.makeLibraryPath runtimeLibs} $out/bin/$b
-      wrapProgram $out/bin/$b \
-        --set-default FLAKES_DATA $out/share/flakes \
-        --suffix PATH : ${lib.makeBinPath tools}
+      wrapProgram $out/bin/$b --suffix PATH : ${lib.makeBinPath tools}
     done
   '';
 

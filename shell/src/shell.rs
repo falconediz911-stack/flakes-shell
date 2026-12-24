@@ -1531,10 +1531,14 @@ pub fn command(cmd: &str) {
         }
         "terminal" | "files" | "browser" => {
             let apps = a.cfg.borrow().apps.clone();
-            hypr::exec(match first { "terminal" => &apps.terminal, "files" => &apps.files, _ => &apps.browser });
+            match first {
+                "terminal" => hypr::exec(&sys::terminal(&apps.terminal)),
+                "files" => hypr::exec(&apps.files),
+                _ => hypr::exec(&apps.browser),
+            }
         }
         "tasks" => {
-            let term = a.cfg.borrow().apps.terminal.clone();
+            let term = sys::terminal(&a.cfg.borrow().apps.terminal);
             let cmd = ["missioncenter", "plasma-systemmonitor", "gnome-system-monitor"].into_iter().find(|c| sys::have(c)).map(String::from)
                 .unwrap_or_else(|| format!("{term} -e btop"));
             hypr::exec(&cmd);
@@ -1802,7 +1806,7 @@ pub fn run() -> Result<(), String> {
     // the wallpaper daemon and the clipboard watchers
     if !wall::send("ping") {
         let cur = a.cfg.borrow().wallpaper.current.clone();
-        let cur = if cur.is_empty() { "live:snow".to_string() } else { cur };
+        let cur = if cur.is_empty() { "live:snow".to_string() } else { wall::present(&cur) };
         sys::spawn("flakes-wall", &["--set", &cur]);
     }
     if sys::have("wl-paste") {

@@ -3,6 +3,8 @@
 //!   flakes-install               the guided setup
 //!   flakes-install --setup-user  this user's Flakes config only, no questions
 //!                                (the first login into "Hyprland (Flakes)")
+//!   flakes-install --update-user the keybinds of an updated Flakes (every
+//!                                later login)
 //!   flakes-install --uninstall   takes the Flakes setup away again
 
 #[path = "../../shell/src/config.rs"]
@@ -179,6 +181,13 @@ fn flakes_from_mine(text: &str) -> String {
     outl.join("\n") + "\n"
 }
 
+/// Writes `text` as a normal file of yours. (Copying a file from the Nix
+/// store would keep its read-only mode, and the next update would fail.)
+fn put(to: &Path, text: &str) -> Result<(), String> {
+    let _ = std::fs::remove_file(to);
+    std::fs::write(to, text).map_err(|e| format!("{}: {e}", to.display()))
+}
+
 fn run_step(s: &Step, o: &Opts) -> Result<String, String> {
     let d = data();
     match s {
@@ -196,7 +205,8 @@ fn run_step(s: &Step, o: &Opts) -> Result<String, String> {
         Step::InitLua => {
             let dir = hypr().join("flakes");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            std::fs::copy(d.join("hypr/init.lua"), dir.join("init.lua")).map_err(|e| e.to_string())?;
+            let text = std::fs::read_to_string(d.join("hypr/init.lua")).map_err(|e| format!("{}: {e}", d.join("hypr/init.lua").display()))?;
+            put(&dir.join("init.lua"), &text)?;
             let mine = dir.join("my-keys.lua");
             if !mine.exists() {
                 let _ = std::fs::write(&mine, "-- Your own Flakes keys and settings (Flakes never changes this file), e.g.\n-- hl.bind(\"SUPER + G\", hl.dsp.exec_cmd(\"steam\"))\n");
@@ -218,7 +228,7 @@ fn run_step(s: &Step, o: &Opts) -> Result<String, String> {
         Step::FlakesLua => {
             let text = if o.use_mine { std::fs::read_to_string(hypr().join("hyprland.lua")).ok().map(|t| flakes_from_mine(&t)) } else { None };
             let text = match text { Some(t) => t, None => std::fs::read_to_string(d.join("hypr/base.lua")).map_err(|e| e.to_string())? };
-            std::fs::write(hypr().join("flakes.lua"), text).map_err(|e| e.to_string())?;
+            put(&hypr().join("flakes.lua"), &text)?;
             Ok("~/.config/hypr/flakes.lua".into())
         }
         Step::Config => {
@@ -343,7 +353,8 @@ impl App {
                 ];
                 if fd.configured { lines.push(check(true, "Flakes is already set up".into(), "running this again refreshes it")); }
                 if config::nixos() {
-                    let module = std::path::Path::new("/run/current-system/sw/share/wayland-sessions/hyprland-flakes.desktop").exists();
+                    // what the module makes
+                    let module = Path::new("/etc/pam.d/flakes-lock").exists();
                     lines.push(check(module, "NixOS".into(), if module { "the login entry and lock screen come from programs.flakes" } else { "add programs.flakes.enable = true; to your configuration" }));
                 }
                 lines.extend([Line::from(""), Line::from("  Flakes gets its own login entry, \"Hyprland (Flakes)\". Nothing of yours is"), Line::from("  removed, and ~/.config/hypr is backed up first.")]);
@@ -474,6 +485,17 @@ fn setup_user() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Every later login: the keybinds of the Flakes that is installed now, if
+/// they changed (my-keys.lua is yours and stays).
+fn update_user() -> std::io::Result<()> {
+    let to = hypr().join("flakes/init.lua");
+    if !hypr().join("flakes.lua").exists() { return Ok(()); }
+    let Ok(new) = std::fs::read_to_string(data().join("hypr/init.lua")) else { return Ok(()) };
+    if std::fs::read_to_string(&to).is_ok_and(|old| old == new) { return Ok(()); }
+    match put(&to, &new) { Ok(()) => println!("✔ new keybinds: {}", to.display()), Err(e) => eprintln!("✖ {e}") }
+    Ok(())
+}
+
 fn uninstall() -> std::io::Result<()> {
     println!("Taking the Flakes setup away (your settings in ~/.config/flakes stay).");
     let _ = std::fs::remove_file(hypr().join("flakes.lua"));
@@ -510,9 +532,10 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let r = match a.first().map(String::as_str) {
         Some("--setup-user") => setup_user(),
+        Some("--update-user") => update_user(),
         Some("--uninstall") => uninstall(),
         Some("--preview") => { preview(a.get(1).map(String::as_str).unwrap_or("welcome")); Ok(()) }
-        Some("-h") | Some("--help") => { println!("flakes-install [--setup-user | --uninstall]"); Ok(()) }
+        Some("-h") | Some("--help") => { println!("flakes-install [--setup-user | --update-user | --uninstall]"); Ok(()) }
         _ => interactive(),
     };
     if let Err(e) = r { eprintln!("flakes-install: {e}"); std::process::exit(1); }

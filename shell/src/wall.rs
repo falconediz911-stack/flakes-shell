@@ -36,8 +36,10 @@ pub fn list(cfg: &Config, tab: i32) -> Vec<Wall> {
         0 => {
             let mut dirs: Vec<String> = crate::config::data_dirs().iter().map(|d| d.join("wallpapers").to_string_lossy().into_owned()).collect();
             dirs.push("/usr/share/backgrounds/nanoos".into());
+            // the same picture may be in two of them (NixOS: the system's and the store's)
+            let mut names = std::collections::HashSet::new();
             for d in dirs {
-                files(Path::new(&d), 1, &mut |p| if IMAGE_EXT.contains(&ext(p).as_str()) { v.push(Wall { name: pretty(p), path: p.to_string_lossy().into(), kind: Kind::Image }) });
+                files(Path::new(&d), 1, &mut |p| if IMAGE_EXT.contains(&ext(p).as_str()) && names.insert(p.file_name().map(|n| n.to_owned())) { v.push(Wall { name: pretty(p), path: p.to_string_lossy().into(), kind: Kind::Image }) });
             }
             if let Ok(rd) = std::fs::read_dir("/usr/share/wallpapers") {
                 let mut sets: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("NanoOS"))).collect();
@@ -67,6 +69,14 @@ pub fn list(cfg: &Config, tab: i32) -> Vec<Wall> {
         }
     }
     v
+}
+
+/// This wallpaper, if it is still there. One of Flakes' own may have moved
+/// with an update: then the one with the same name. Otherwise the snow.
+pub fn present(path: &str) -> String {
+    if path.starts_with("live:") || Path::new(path).exists() { return path.into(); }
+    Path::new(path).file_name().and_then(|n| crate::config::data_dirs().into_iter().map(|d| d.join("wallpapers").join(n)).find(|p| p.exists()))
+        .map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "live:snow".into())
 }
 
 fn files(dir: &Path, depth: u32, f: &mut impl FnMut(&Path)) {
@@ -154,4 +164,20 @@ pub fn current(cfg: &Config) -> String {
         .and_then(|v| v["current"].as_str().map(String::from))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| cfg.wallpaper.current.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_wallpaper_that_moved() {
+        assert_eq!(present("live:aurora"), "live:aurora");
+        assert_eq!(present("/nowhere/at all.jpg"), "live:snow");
+        let d = std::env::temp_dir().join(format!("flakes-wall-test-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("a.jpg");
+        std::fs::write(&p, "x").unwrap();
+        assert_eq!(present(&p.to_string_lossy()), p.to_string_lossy());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

@@ -38,6 +38,13 @@ pub fn strftime(fmt: &str) -> String {
     }
 }
 
+/// Your terminal, or if that is not installed the first one that is.
+pub fn terminal(wanted: &str) -> String {
+    let bin = wanted.split_whitespace().next().unwrap_or("");
+    if bin.starts_with('/') || have(bin) { return wanted.into(); }
+    ["kitty", "ghostty", "foot", "alacritty", "wezterm", "konsole", "gnome-terminal", "xterm"].iter().find(|t| have(t)).map(|t| t.to_string()).unwrap_or_else(|| wanted.into())
+}
+
 // ------------------------------------------------------------ sound
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -291,7 +298,7 @@ pub fn info() -> Info {
         .unwrap_or_default();
     let gpu = out("nvidia-smi", &["--query-gpu=name", "--format=csv,noheader"]).map(|s| s.lines().next().unwrap_or("").trim().to_string())
         .filter(|s| !s.is_empty())
-        .or_else(|| out("lspci", &[]).and_then(|s| s.lines().find(|l| l.contains("VGA") || l.contains("3D")).map(|l| l.splitn(2, ": ").nth(1).unwrap_or(l).to_string())))
+        .or_else(|| out("lspci", &[]).and_then(|s| s.lines().find(|l| l.contains("VGA") || l.contains("3D") || l.contains("Display controller")).map(|l| l.splitn(2, ": ").nth(1).unwrap_or(l).to_string())))
         .unwrap_or_default();
     let user = std::env::var("USER").unwrap_or_default();
     let full = out("getent", &["passwd", &user]).and_then(|s| s.split(':').nth(4).map(|g| g.split(',').next().unwrap_or("").to_string())).filter(|s| !s.is_empty());
@@ -305,9 +312,14 @@ pub fn uptime() -> String {
 }
 
 pub fn packages() -> String {
-    let pac = std::fs::read_dir("/var/lib/pacman/local").map(|r| r.count().saturating_sub(1)).unwrap_or(0);
-    let flat = out("flatpak", &["list", "--app", "--columns=application"]).map(|s| s.lines().count()).unwrap_or(0);
-    if flat > 0 { format!("{pac} (pacman), {flat} (flatpak)") } else { format!("{pac} (pacman)") }
+    let mut v = vec![];
+    let mut add = |n: usize, from: &str| if n > 0 { v.push(format!("{n} ({from})")) };
+    add(std::fs::read_dir("/var/lib/pacman/local").map(|r| r.count().saturating_sub(1)).unwrap_or(0), "pacman");
+    if crate::config::nixos() {
+        add(out("nix-store", &["--query", "--requisites", "/run/current-system/sw"]).map(|s| s.lines().count()).unwrap_or(0), "nix");
+    }
+    add(out("flatpak", &["list", "--app", "--columns=application"]).map(|s| s.lines().count()).unwrap_or(0), "flatpak");
+    v.join(", ")
 }
 
 pub struct Stats { prev: (u64, u64) }
