@@ -1393,7 +1393,7 @@ checksum = "0ce7134b9999ecaf8bcd65542e436736ef32ddca1b3e06094cb6ec5755203b80"
 
 [[package]]
 name = "flakes"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "flakes-wayland",
  "image",
@@ -1408,7 +1408,7 @@ dependencies = [
 
 [[package]]
 name = "flakes-devtools"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "wayland-client",
  "wayland-protocols-wlr",
@@ -1416,7 +1416,7 @@ dependencies = [
 
 [[package]]
 name = "flakes-install"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "ratatui",
  "serde",
@@ -1425,7 +1425,7 @@ dependencies = [
 
 [[package]]
 name = "flakes-lock"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "flakes-wayland",
  "image",
@@ -1439,7 +1439,7 @@ dependencies = [
 
 [[package]]
 name = "flakes-settings"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "image",
  "libc",
@@ -1452,7 +1452,7 @@ dependencies = [
 
 [[package]]
 name = "flakes-wall"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "flakes-wayland",
  "glow 0.17.0",
@@ -1467,7 +1467,7 @@ dependencies = [
 
 [[package]]
 name = "flakes-wayland"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "khronos-egl",
  "slint",

@@ -57,8 +57,9 @@ LOGOS = {
     "almalinux": (0xF31D, "AlmaLinux"),
     "qubes": (0xF342, "Qubes OS"),
     "opensuse": (0xF314, "openSUSE"),
-    "opensuse-tumbleweed": (0xF37D, "openSUSE Tumbleweed"),
-    "opensuse-leap": (0xF37E, "openSUSE Leap"),
+    # their new logos (2024); every openSUSE shows the gecko by default
+    "tumbleweed": (0xF37D, "openSUSE Tumbleweed (new logo)"),
+    "leap": (0xF37E, "openSUSE Leap (new logo)"),
     "mageia": (0xF310, "Mageia"),
     "nixos": (0xF313, "NixOS"),
     "guix": (0xF325, "Guix"),
@@ -80,7 +81,7 @@ COLORS = {
     "debian": "d70a53", "ubuntu": "e95420/9b3a86", "linuxmint": "86be43", "pop": "48b9c7/faa41a", "elementary": "64baff", "zorin": "15a6f0",
     "neon": "20a6a4", "kali": "367bf0", "parrot": "15e0ed", "raspbian": "c51a4a", "deepin": "007cff", "tails": "56347c",
     "fedora": "51a2da/3c6eb4", "rhel": "ee0000", "centos": "932279/efa724", "rocky": "10b981", "qubes": "3874d8",
-    "opensuse": "73ba25/35b9ab", "opensuse-tumbleweed": "73ba25/35b9ab", "opensuse-leap": "73ba25/35b9ab", "mageia": "2397d4",
+    "opensuse": "73ba25/35b9ab", "tumbleweed": "73ba25/35b9ab", "leap": "73ba25/35b9ab", "mageia": "2397d4",
     "nixos": "7ebae4/5277c3", "guix": "ffb300", "gentoo": "9a8fd6", "void": "478061", "alpine": "0d597f", "postmarketos": "009900",
     "solus": "5294e2", "freebsd": "ab2b28", "linux": "fcc624",
 }

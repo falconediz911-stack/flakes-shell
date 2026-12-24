@@ -104,7 +104,10 @@ fn logo(kind: &str, ink: &Ink, nanoos: Option<&PathBuf>, top: bool) -> Value {
 fn logo_of(kind: &str, ink: &Ink, nanoos: Option<&PathBuf>, pad: Value) -> Value {
     match kind {
         "none" => json!({ "type": "none" }),
-        "small" => json!({ "type": "small", "padding": pad }),
+        "small" => match crate::logo::fastfetch_logo(&crate::distro::this(), true) {
+            Some(name) => json!({ "type": "builtin", "source": name, "padding": pad }),
+            None => json!({ "type": "small", "padding": pad }),
+        },
         "arch" => json!({ "source": "arch", "padding": pad, "color": if ink.ours { json!({ "1": hex(ink.a), "2": hex(ink.b) }) } else { json!({}) } }),
         "flake" => json!({ "type": "data", "source": FLAKE, "padding": { "top": 1, "left": 1, "right": 4 }, "color": { "1": hex(ink.a), "2": hex(ink.b) } }),
         // in the middle of the Box's frame
@@ -116,6 +119,7 @@ fn logo_of(kind: &str, ink: &Ink, nanoos: Option<&PathBuf>, pad: Value) -> Value
         },
         _ => {
             let mut v = json!({ "type": "auto", "padding": pad });
+            if let Some(name) = crate::logo::fastfetch_logo(&crate::distro::this(), false) { v["type"] = json!("builtin"); v["source"] = json!(name); }
             if ink.ours { v["color"] = json!({ "1": hex(ink.a), "2": hex(ink.b) }); }
             v
         }

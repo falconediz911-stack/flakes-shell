@@ -19,8 +19,10 @@ struct Drawing { name: &'static str, code: u32, colors: &'static str, view: &'st
 /// IDs that share a logo with another one.
 fn same_as(id: &str) -> &str {
     match id {
-        "opensuse-slowroll" => "opensuse-tumbleweed",
-        "opensuse-microos" | "opensuse-aeon" | "opensuse-kalpa" | "suse" | "sles" | "sled" => "opensuse",
+        // every openSUSE has the gecko (the new logos of Tumbleweed and Leap
+        // are "tumbleweed" and "leap", to pick)
+        id if id.starts_with("opensuse-") => "opensuse",
+        "suse" | "sles" | "sled" | "sles_sap" | "sl-micro" => "opensuse",
         "manjaro-arm" => "manjaro",
         "archarm" => "arch",
         "redhat" => "rhel",
@@ -143,6 +145,12 @@ pub fn name_of(choice: &str) -> String {
     }
 }
 
+/// fastfetch's own picture for this distribution, where Flakes shows another
+/// one than fastfetch would pick: the gecko for every openSUSE.
+pub fn fastfetch_logo(d: &Distro, small: bool) -> Option<&'static str> {
+    (same_as(&d.id) == "opensuse").then_some(if small { "opensuse_small" } else { "opensuse" })
+}
+
 /// The distribution's sign in Nerd Fonts, for text. The newest ones are not in
 /// every version of the fonts: then its family's.
 pub fn glyph(d: &Distro) -> char {
@@ -171,7 +179,12 @@ mod tests {
         assert_eq!(logo_of(&d("NAME=\"Linux Mint\"\nID=linuxmint\nID_LIKE=\"ubuntu debian\"\n"), none), drawn("linuxmint"));
         // no drawing: what it is based on, the closest first
         assert_eq!(logo_of(&d("ID=some-remix\nID_LIKE=\"ubuntu debian\"\n"), none), drawn("ubuntu"));
-        assert_eq!(logo_of(&d("ID=\"opensuse-slowroll\"\nID_LIKE=\"suse opensuse\"\n"), none), drawn("opensuse-tumbleweed"));
+        // the gecko for every openSUSE
+        for id in ["opensuse-tumbleweed", "opensuse-leap", "opensuse-slowroll", "opensuse-microos", "sles"] {
+            assert_eq!(logo_of(&d(&format!("ID=\"{id}\"\nID_LIKE=\"suse opensuse\"\n")), none), drawn("opensuse"), "{id}");
+        }
+        // the new logos are still there to pick
+        assert!(drawing("tumbleweed").is_some_and(|t| t.code == 0xf37d) && drawing("leap").is_some_and(|l| l.code == 0xf37e));
         assert_eq!(logo_of(&d("ID=nobody-knows\n"), none), drawn("linux"));
         assert_eq!(logo_of(&d(""), none), drawn("linux"));
         assert_eq!(logo_of(&d("ID=nanoos\nID_LIKE=arch\n"), none), Logo::Drawn(NANOOS.into()));
@@ -209,6 +222,9 @@ mod tests {
         assert_eq!(glyph_with(&cachy, |_| true), '\u{f385}');
         assert_eq!(glyph_with(&cachy, |c| c < 0xf380), '\u{f303}');
         assert_eq!(glyph_with(&d("ID=nixos\n"), |_| true), '\u{f313}');
+        let tw = d("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n");
+        assert_eq!(glyph_with(&tw, |_| true), '\u{f314}');
+        assert_eq!((fastfetch_logo(&tw, false), fastfetch_logo(&tw, true), fastfetch_logo(&cachy, false)), (Some("opensuse"), Some("opensuse_small"), None));
         assert_eq!(glyph_with(&d("ID=unknown\n"), |_| true), '\u{f17c}');
     }
 }

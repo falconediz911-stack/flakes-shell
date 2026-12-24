@@ -1,5 +1,11 @@
 # Changes
 
+## 1.2.1
+
+- openSUSE shows its gecko again, in the shell and in fastfetch: Tumbleweed
+  and Leap had their new logos (the infinity and the diamond). Those are
+  still in Settings → Bar → Logo, to pick.
+
 ## 1.2.0
 
 Flakes is at home on every distribution.
