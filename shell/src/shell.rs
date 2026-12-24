@@ -1574,7 +1574,9 @@ pub fn command(cmd: &str) {
         }
         "keys" => sys::spawn("flakes-settings", &["--page", "Keys"]),
         "restart" => {
-            // a fresh Flakes, started by Hyprland, once this one is gone
+            // a fresh Flakes, started by Hyprland, once this one is gone; the
+            // wallpaper too (an update brings a new one)
+            wall::send("quit");
             hypr::exec("sh -c 'sleep 0.8; exec flakes'");
             let _ = slint::quit_event_loop();
         }
