@@ -30,8 +30,33 @@ mkdir /home/tester/flakes
 for f in /src/* /src/.[!.]*; do case ${f##*/} in target|.git) ;; *) cp -R "$f" /home/tester/flakes/ ;; esac; done
 chown -R tester: /home/tester
 
+# A mirror that is slow or out of step for a moment should not fail the run:
+# try again with fresh package lists, and on pacman start at another mirror.
+refresh() {
+    if have pacman; then
+        for list in /etc/pacman.d/mirrorlist*; do
+            [ -f "$list" ] && [ "$(grep -c '^Server' "$list")" -gt 1 ] || continue
+            awk '/^Server/ && !moved { first = $0; moved = 1; next } { print } END { print first }' \
+                "$list" > "$list.new" && mv "$list.new" "$list"
+        done
+        pacman -Syy || :
+    elif have apt-get; then apt-get update -q || :
+    elif have dnf; then dnf makecache --refresh || :
+    elif have zypper; then zypper --non-interactive refresh || :
+    elif have xbps-install; then xbps-install -S || :
+    elif have apk; then apk update || :
+    fi
+}
+
 step "install.sh --deps"
-as_user "./install.sh --yes --deps"
+try=1
+until as_user "./install.sh --yes --deps"; do
+    [ "$try" -lt 3 ] || exit 1
+    try=$((try + 1))
+    step "install.sh --deps, try $try of 3"
+    sleep 20
+    refresh
+done
 [ "${1:-}" != deps ] || exit 0
 
 step "install.sh"
