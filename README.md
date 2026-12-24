@@ -64,7 +64,7 @@ with a backup. Run `./install.sh` again to update.
 | Distribution | Hyprland | Packages |
 |---|---|---|
 | Arch Linux, CachyOS, EndeavourOS, Manjaro, Garuda, Artix, NanoOS | in the repositories | `install.sh` |
-| Debian 14 and unstable, Kali | in the repositories | `install.sh` |
+| Debian 14 and unstable, Kali, Parrot | in the repositories | `install.sh` |
 | Debian 13 | in the [backports](https://backports.debian.org) | `install.sh` |
 | Ubuntu 26.10 and newer | in the repositories | `install.sh` |
 | openSUSE Tumbleweed, Mageia Cauldron | in the repositories | `install.sh` |

@@ -255,6 +255,8 @@ elif [ $deps = 1 ]; then
                 for p in $missing $extra; do case $(candidate "$p") in *~bpo*) later="$later $p" ;; *) now="$now $p" ;; esac; done
                 [ -z "$now" ] || add $now
                 [ -z "$later" ] || add -t "$(os VERSION_CODENAME)-backports" $later
+            elif [ $family = arch ]; then
+                add $missing $extra || die "pacman could not install them. If its package lists are old: sudo pacman -Syu, then run this again."
             else
                 add $missing $extra
             fi
