@@ -63,7 +63,20 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+      # the store and the build need more room than the first disk has left
+      - name: Room for Nix
+        run: |
+          df -h
+          if mountpoint -q /mnt; then
+            sudo mkdir -p /mnt/nix /nix
+            sudo mount --bind /mnt/nix /nix
+          fi
+          sudo apt-get purge -y -qq 'dotnet-*' 'llvm-*' 'libllvm*' azure-cli google-cloud-cli google-chrome-stable microsoft-edge-stable firefox powershell > /dev/null || true
+          df -h /nix / || true
       - uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            build-dir = /nix/var/nix/builds
       - run: nix flake check --no-build --all-systems
       - name: Build it, log in, change settings, lock and unlock
         run: nix build -L .#checks.x86_64-linux.nixos
