@@ -1606,10 +1606,12 @@ dependencies = [
  "flakes-wayland",
  "glow 0.17.0",
  "image",
+ "resvg",
  "serde",
  "serde_json",
  "slint",
  "slint-build",
+ "toml 0.8.23",
 ]
 
 [[package]]

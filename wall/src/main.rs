@@ -4,14 +4,24 @@
 //! writes the colours the shell fades to.
 //!
 //!   flakes-wall [--set PATH]           run (started by the shell)
-//!   flakes-wall set PATH [OUTPUT]       pictures, videos or live:snow|aurora|sunset|glacier
+//!   flakes-wall set PATH [OUTPUT]       pictures, videos or live:snow|aurora|sunset|glacier|logo
 //!   flakes-wall snapshot ID OUT.jpg     a thumbnail of a live wallpaper
 
 slint::include_modules!();
 
+mod mark;
 mod mpv;
 mod palette;
 mod shaders;
+#[path = "../../shell/src/config.rs"]
+#[allow(dead_code)]
+mod config;
+#[path = "../../shell/src/distro.rs"]
+#[allow(dead_code)]
+mod distro;
+#[path = "../../shell/src/logo.rs"]
+#[allow(dead_code)]
+mod logo;
 
 use flakes_wayland::{self as fw, Anchor, Layer, Spec};
 use glow::HasContext;
@@ -33,13 +43,8 @@ extern "C" {
 
 fn gl_proc(name: &CStr) -> *const c_void { unsafe { eglGetProcAddress(name.as_ptr()) } }
 
-fn home() -> PathBuf { PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/root".into())) }
-fn config_file() -> PathBuf { home().join(".config/flakes/wall.json") }
-fn colors_file() -> PathBuf {
-    let d = std::env::var("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|_| home().join(".cache")).join("flakes");
-    let _ = std::fs::create_dir_all(&d);
-    d.join("colors.json")
-}
+fn config_file() -> PathBuf { config::config_dir().join("wall.json") }
+fn colors_file() -> PathBuf { config::cache_dir().join("colors.json") }
 fn socket() -> PathBuf {
     let rt = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
     let disp = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
@@ -52,7 +57,7 @@ struct Saved { current: String, outputs: HashMap<String, String> }
 
 fn load_saved() -> Saved { std::fs::read_to_string(config_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
 fn save(s: &Saved) {
-    let _ = std::fs::create_dir_all(config_file().parent().unwrap_or(&home()));
+    let _ = std::fs::create_dir_all(config::config_dir());
     let _ = std::fs::write(config_file(), serde_json::to_string_pretty(s).unwrap_or_default());
 }
 
@@ -79,6 +84,70 @@ struct Gl {
     progs: HashMap<String, Prog>,
     player: Option<mpv::Player>,
     player_path: String,
+    logo: Option<LogoPaint>,
+}
+
+/// The logo on the graphics card, for the live wallpaper "logo".
+struct LogoPaint { gen: u32, shape: Option<glow::Texture>, picture: Option<glow::Texture>, tint: bool, colors: [[f32; 3]; 3] }
+
+/// Which logo that is: yours from Settings, or your distribution's.
+fn logo_choice() -> String { config::Config::load().logo }
+
+fn logo_palette() -> (String, String, String) { palette::from_colors(&logo::colors(&logo_choice())) }
+
+fn logo_paint(gl: &glow::Context, gen: u32) -> LogoPaint {
+    let mark = mark::load(&logo_choice()).or_else(|| mark::load("flakes"));
+    let (base, a, a2) = logo_palette();
+    let texture = |inner: u32, format: u32, kind: u32, bytes: &[u8]| unsafe {
+        let t = gl.create_texture().ok()?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(t));
+        for (k, v) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE), (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE)] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+        }
+        for (k, v) in [(glow::UNPACK_ALIGNMENT, 4), (glow::UNPACK_ROW_LENGTH, 0), (glow::UNPACK_SKIP_ROWS, 0), (glow::UNPACK_SKIP_PIXELS, 0)] { gl.pixel_store_i32(k, v); }
+        gl.tex_image_2d(glow::TEXTURE_2D, 0, inner as i32, mark::SIZE as i32, mark::SIZE as i32, 0, format, kind, glow::PixelUnpackData::Slice(Some(bytes)));
+        gl.bind_texture(glow::TEXTURE_2D, None);
+        Some(t)
+    };
+    let (shape, picture, tint) = match &mark {
+        Some(m) => {
+            let d: Vec<u8> = m.shape.iter().flat_map(|x| x.to_ne_bytes()).collect();
+            (texture(glow::R16F, glow::RED, glow::FLOAT, &d), texture(glow::RGBA8, glow::RGBA, glow::UNSIGNED_BYTE, &m.picture), m.tint)
+        }
+        None => (None, None, true),
+    };
+    LogoPaint { gen, shape, picture, tint, colors: [palette::floats(&base), palette::floats(&a), palette::floats(&a2)] }
+}
+
+/// The logo and its colours for the shader (made when it is first shown, and
+/// again when you pick another one).
+fn use_logo(gl: &glow::Context, paint: &mut Option<LogoPaint>, prog: glow::Program) {
+    let gen = LOGO_GEN.with(|g| g.get());
+    if paint.as_ref().is_none_or(|p| p.gen != gen) {
+        if let Some(old) = paint.take() { for t in [old.shape, old.picture].into_iter().flatten() { unsafe { gl.delete_texture(t) } } }
+        *paint = Some(logo_paint(gl, gen));
+    }
+    let Some(p) = paint else { return };
+    unsafe {
+        let at = |n: &str| gl.get_uniform_location(prog, n);
+        for (unit, name, tex) in [(0, "uShape", p.shape), (1, "uPicture", p.picture)] {
+            gl.active_texture(glow::TEXTURE0 + unit);
+            gl.bind_texture(glow::TEXTURE_2D, tex);
+            gl.uniform_1_i32(at(name).as_ref(), unit as i32);
+        }
+        gl.active_texture(glow::TEXTURE0);
+        gl.uniform_1_f32(at("uTint").as_ref(), if p.tint { 1.0 } else { 0.0 });
+        for (name, c) in ["uBase", "uAccent", "uAccent2"].iter().zip(&p.colors) { gl.uniform_3_f32(at(name).as_ref(), c[0], c[1], c[2]); }
+    }
+}
+
+fn drop_textures(gl: &glow::Context) {
+    unsafe {
+        gl.active_texture(glow::TEXTURE1);
+        gl.bind_texture(glow::TEXTURE_2D, None);
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, None);
+    }
 }
 
 fn compile(gl: &glow::Context, frag: &str) -> Result<glow::Program, String> {
@@ -133,9 +202,11 @@ fn draw_live(g: &mut Gl, id: &str, w: i32, h: i32, t: f32, hour: f32) {
         gl.uniform_2_f32(res.as_ref(), w as f32, h as f32);
         gl.uniform_1_f32(time.as_ref(), t);
         gl.uniform_1_f32(hr.as_ref(), hour);
+        if id == "logo" { use_logo(gl, &mut g.logo, prog); }
         gl.bind_vertex_array(vao);
         gl.draw_arrays(glow::TRIANGLES, 0, 3);
         gl.bind_vertex_array(None);
+        if id == "logo" { drop_textures(gl); }
         gl.use_program(None);
         gl.enable(glow::BLEND);
     }
@@ -172,6 +243,8 @@ struct Out {
 thread_local! {
     static OUTS: RefCell<Vec<Rc<Out>>> = const { RefCell::new(Vec::new()) };
     static GAMEMODE: Cell<bool> = const { Cell::new(false) };
+    /// goes up when you pick another logo
+    static LOGO_GEN: Cell<u32> = const { Cell::new(0) };
     static HOUR: Cell<f32> = const { Cell::new(12.0) };
 }
 
@@ -197,7 +270,7 @@ fn make_out(name: &str, index: usize) -> Option<Rc<Out>> {
             if let GraphicsAPI::NativeOpenGL { .. } = api {
                 let gl = unsafe { glow::Context::from_loader_function_cstr(gl_proc) };
                 let vao = unsafe { gl.create_vertex_array().ok() };
-                *gl_state.borrow_mut() = Some(Gl { gl, vao, progs: HashMap::new(), player: None, player_path: String::new() });
+                *gl_state.borrow_mut() = Some(Gl { gl, vao, progs: HashMap::new(), player: None, player_path: String::new(), logo: None });
             }
         }
         RenderingState::BeforeRendering => {
@@ -320,6 +393,7 @@ fn set_out(o: &Rc<Out>, path: &str) {
 fn write_colors(path: String) {
     std::thread::spawn(move || {
         let (base, a, a2) = match kind_of(&path) {
+            Kind::Live(id) if id == "logo" => logo_palette(),
             Kind::Live(id) => { let (b, a, a2) = shaders::palette(&id); (b.to_string(), a.to_string(), a2.to_string()) }
             Kind::Picture(p) => match image::open(&p) { Ok(img) => palette::from_image(&img), Err(_) => return },
             Kind::Video(p) => {
@@ -403,8 +477,7 @@ fn update_paused(pause_covered: bool) {
 }
 
 fn pause_covered_setting() -> bool {
-    let p = home().join(".config/flakes/config.toml");
-    std::fs::read_to_string(p).map(|s| !s.contains("pause_when_covered = false")).unwrap_or(true)
+    std::fs::read_to_string(config::config_path()).map(|s| !s.contains("pause_when_covered = false")).unwrap_or(true)
 }
 
 // ------------------------------------------------------------ commands
@@ -422,6 +495,8 @@ fn handle(cmd: &str) {
                 None => { s.current = path.clone(); s.outputs.clear(); }
             }
             save(&s);
+            // perhaps another logo than before
+            if path == "live:logo" { LOGO_GEN.with(|g| g.set(g.get() + 1)); }
             for (i, o) in outs().iter().enumerate() {
                 if output.as_ref().is_none_or(|n| *n == o.name) {
                     set_out(o, &path);
@@ -439,7 +514,7 @@ fn handle(cmd: &str) {
 
 fn snapshot(id: &str, out: &str) -> Result<(), String> { render(id, out, 480, 270, 18.6, 37.0) }
 
-/// A still picture of a live wallpaper, any size (the NanoOS wallpapers).
+/// A still picture of a live wallpaper, any size (Flakes' own pictures).
 fn render(id: &str, out: &str, w: i32, h: i32, hour: f32, time: f32) -> Result<(), String> {
     let frag = shaders::fragment(id).ok_or("no such live wallpaper")?;
     let pixels = fw::offscreen_gl(w, h, |_| unsafe {
@@ -451,6 +526,7 @@ fn render(id: &str, out: &str, w: i32, h: i32, hour: f32, time: f32) -> Result<(
         gl.uniform_2_f32(gl.get_uniform_location(p, "uRes").as_ref(), w as f32, h as f32);
         gl.uniform_1_f32(gl.get_uniform_location(p, "uTime").as_ref(), time);
         gl.uniform_1_f32(gl.get_uniform_location(p, "uHour").as_ref(), hour);
+        if id == "logo" { use_logo(&gl, &mut None, p); }
         gl.bind_vertex_array(vao);
         gl.draw_arrays(glow::TRIANGLES, 0, 3);
         gl.finish();
@@ -469,64 +545,6 @@ fn render(id: &str, out: &str, w: i32, h: i32, hour: f32, time: f32) -> Result<(
     }
 }
 
-/// The boot splash as a wallpaper: the white N on a deep gradient, with a glow.
-fn splash(out: &str, w: u32, h: u32) -> Result<(), String> {
-    let mut img = image::RgbImage::new(w, h);
-    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
-    for (x, y, p) in img.enumerate_pixels_mut() {
-        let d = (((x as f32 - cx) / w as f32).powi(2) * 2.2 + ((y as f32 - cy) / h as f32).powi(2)).sqrt();
-        let g = (1.0 - d * 1.6).clamp(0.0, 1.0);
-        let base = [6.0 + 20.0 * g * g, 10.0 + 34.0 * g * g, 20.0 + 58.0 * g * g];
-        *p = image::Rgb([base[0] as u8, base[1] as u8, base[2] as u8]);
-    }
-    // the N mark (NanoOS logo, 256 view box) at 30% of the height
-    let size = h as f32 * 0.30;
-    let s = size / 160.0;
-    let ox = cx - 128.0 * s;
-    let oy = cy - 128.0 * s;
-    let polys: [&[(f32, f32)]; 3] = [
-        &[(48.0, 200.0), (48.0, 56.0), (96.0, 56.0), (150.0, 140.0), (150.0, 200.0), (102.0, 200.0), (48.0, 116.0)],
-        &[(160.0, 104.0), (208.0, 104.0), (208.0, 200.0), (160.0, 200.0)],
-        &[(160.0, 56.0), (208.0, 56.0), (208.0, 104.0), (160.0, 104.0)],
-    ];
-    let inside = |poly: &[(f32, f32)], x: f32, y: f32| {
-        let mut c = false;
-        let n = poly.len();
-        for i in 0..n {
-            let (a, b) = (poly[i], poly[(i + n - 1) % n]);
-            if (a.1 > y) != (b.1 > y) && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0 { c = !c; }
-        }
-        c
-    };
-    let mut mask = image::GrayImage::new(w, h);
-    let (x0, x1) = ((ox + 40.0 * s) as u32, (ox + 216.0 * s) as u32);
-    let (y0, y1) = ((oy + 48.0 * s) as u32, (oy + 208.0 * s) as u32);
-    for y in y0..y1.min(h) {
-        for x in x0..x1.min(w) {
-            // 4x supersampling for smooth edges
-            let mut cov = 0u32;
-            for (sx, sy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
-                let (lx, ly) = (((x as f32 + sx) - ox) / s, ((y as f32 + sy) - oy) / s);
-                if polys.iter().any(|p| inside(p, lx, ly)) { cov += 1; }
-            }
-            mask.put_pixel(x, y, image::Luma([(cov * 255 / 4) as u8]));
-        }
-    }
-    // glow: a blurred copy of the mark, tinted ice blue
-    let small = image::imageops::resize(&mask, w / 8, h / 8, image::imageops::FilterType::Triangle);
-    let glow = image::imageops::resize(&image::imageops::blur(&small, 6.0), w, h, image::imageops::FilterType::Triangle);
-    for (x, y, p) in img.enumerate_pixels_mut() {
-        let g = glow.get_pixel(x, y)[0] as f32 / 255.0;
-        let m = mask.get_pixel(x, y)[0] as f32 / 255.0;
-        let mut c = [p[0] as f32, p[1] as f32, p[2] as f32];
-        for (i, t) in [102.0f32, 199.0, 232.0].iter().enumerate() { c[i] += t * g * 0.55; }
-        for i in 0..3 { c[i] = c[i] * (1.0 - m) + 255.0 * m; }
-        *p = image::Rgb([c[0].min(255.0) as u8, c[1].min(255.0) as u8, c[2].min(255.0) as u8]);
-    }
-    let f = std::fs::File::create(out).map_err(|e| e.to_string())?;
-    image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(f), 95).encode_image(&img).map_err(|e| e.to_string())
-}
-
 fn send(cmd: &str) -> bool {
     UnixStream::connect(socket()).and_then(|mut s| s.write_all(format!("{cmd}\n").as_bytes())).is_ok()
 }
@@ -541,8 +559,7 @@ fn main() {
         Some("render") if args.len() >= 3 => {
             // render ID OUT [W H HOUR TIME]
             let n = |i: usize, d: f32| args.get(i).and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
-            let r = if args[1] == "splash" { splash(&args[2], n(3, 3840.0) as u32, n(4, 2160.0) as u32) }
-                    else { render(&args[1], &args[2], n(3, 3840.0) as i32, n(4, 2160.0) as i32, n(5, 18.6), n(6, 37.0)) };
+            let r = render(&args[1], &args[2], n(3, 3840.0) as i32, n(4, 2160.0) as i32, n(5, 18.6), n(6, 37.0));
             if let Err(e) = r { eprintln!("flakes-wall: {e}"); std::process::exit(1); }
             return;
         }

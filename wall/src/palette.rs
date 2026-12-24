@@ -28,6 +28,23 @@ fn accentize(c: [f32; 3]) -> [f32; 3] {
     rgb(h, s.clamp(0.38, 0.8), v.max(0.88))
 }
 
+pub fn floats(h: &str) -> [f32; 3] { unhex(h).unwrap_or_default() }
+
+fn unhex(h: &str) -> Option<[f32; 3]> {
+    let n = u32::from_str_radix(h.strip_prefix('#')?, 16).ok()?;
+    Some([(n >> 16 & 255) as f32 / 255.0, (n >> 8 & 255) as f32 / 255.0, (n & 255) as f32 / 255.0])
+}
+
+/// The colours that go with a logo's one or two ("#rrggbb"), or Flakes' own.
+pub fn from_colors(colors: &[String]) -> (String, String, String) {
+    let c: Vec<[f32; 3]> = colors.iter().filter_map(|h| unhex(h)).collect();
+    let first = c.first().copied().unwrap_or([0.486, 0.769, 1.0]);
+    let (h, s, _) = hsv(first[0], first[1], first[2]);
+    let accent = accentize(first);
+    let accent2 = c.get(1).map(|x| accentize(*x)).unwrap_or_else(|| { let (_, s, v) = hsv(accent[0], accent[1], accent[2]); rgb((h + 0.1).rem_euclid(1.0), s * 0.85, v) });
+    (hex(rgb(h, s.min(0.55), 0.115)), hex(accent), hex(accent2))
+}
+
 pub fn from_image(img: &DynamicImage) -> (String, String, String) {
     let small = img.thumbnail(80, 80).to_rgb8();
     let mut bins = [(0.0f32, [0.0f32; 3]); 18];
@@ -89,5 +106,19 @@ mod tests {
         assert!(r > b, "{a}");
         let grey = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(10, 10, image::Rgb([128, 128, 128])));
         assert_eq!(from_image(&grey).1, "#9ebfe0");
+    }
+    #[test]
+    fn colours_of_a_logo() {
+        let v = |c: &[&str]| from_colors(&c.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+        // Alpine's dark blue gets bright enough to read, and stays blue
+        let (base, a, _) = v(&["#0d597f"]);
+        let [r, g, b] = unhex(&a).unwrap();
+        assert!(b > 0.85 && b > g && g > r, "{a}");
+        assert!(unhex(&base).unwrap().iter().all(|x| *x < 0.13), "{base}");
+        // two colours: both
+        let (_, a, a2) = v(&["#73ba25", "#35b9ab"]);
+        let (g1, g2) = (unhex(&a).unwrap(), unhex(&a2).unwrap());
+        assert!(g1[1] > g1[2] && g2[2] > g2[0]);
+        assert_eq!(v(&[]).1, v(&["not a colour"]).1);
     }
 }

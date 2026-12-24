@@ -1,5 +1,5 @@
 // Flakes Settings.
-import { Theme, Icons, Icon, Label } from "../../shell/ui/theme.slint";
+import { Theme, Icons, Icon, Label, Logo } from "../../shell/ui/theme.slint";
 import { WidgetItem, DeskData, CalDay, WeatherDay, WeatherHour } from "../../shell/ui/widgets.slint";
 import { Look, MiniDesk, MiniBar } from "preview.slint";
 import { TermWindow, TermLine, TermRun } from "term.slint";
@@ -9,6 +9,7 @@ export { Theme, Look, WidgetItem, DeskData, CalDay, WeatherDay, WeatherHour }
 
 export struct PresetItem { name: string, desc: string, look: Look, wall: image, has-wall: bool, on: bool, mine: bool }
 export struct Scheme { name: string, base: color, accent: color, accent2: color, on: bool }
+export struct WallTab { id: int, name: string }
 export struct WallItem { name: string, path: string, thumb: image, ready: bool, on: bool, video: bool }
 export struct AppItem { id: string, name: string, icon: image, on: bool }
 export struct KeyItem { keys: [string], what: string }
@@ -20,6 +21,7 @@ export struct PlaceItem { name: string, region: string }
 export struct CursorItem { id: string, name: string, on: bool, seen: bool, arrow: image, hand: image, beam: image, busy: image }
 export struct FoundItem { title: string, page: string }
 export struct LogoItem { id: string, name: string, picture: image, tint: bool, on: bool }
+export struct PartItem { name: string, what: string, ok: bool }
 export struct FetchItem { id: string, name: string, desc: string, on: bool, lines: [TermLine] }
 
 // Everything shown; Rust fills it from ~/.config/flakes/config.toml.
@@ -121,6 +123,12 @@ export global S {
 
     in property <[WallItem]> walls;
     in-out property <int> wall-tab: 3;
+    in property <[WallTab]> wall-tabs;
+    in property <string> about-name;
+    in property <string> about-line;
+    in property <[PartItem]> about-needs;
+    in property <[PartItem]> about-uses;
+    in property <string> about-command;
     in property <bool> pause;
     in property <[string]> dirs;
     in property <[string]> more-dirs;
@@ -237,18 +245,18 @@ component LookPage inherits Page {
         title: "Presets";
         desc: "A preset changes the colours, bar, dock and widgets at once.";
         Rectangle {
-            height: ceil(S.presets.length / root.cols) * (root.cw * 9 / 16 + 62px) - 10px;
+            height: ceil(S.presets.length / root.cols) * (root.cw * 9 / 16 + 76px) - 10px;
             for p[i] in S.presets: Pick {
                 property <length> w: (parent.width - (root.cols - 1) * 12px) / root.cols;
                 x: mod(i, root.cols) * (w + 12px);
-                y: floor(i / root.cols) * (root.cw * 9 / 16 + 62px);
+                y: floor(i / root.cols) * (root.cw * 9 / 16 + 76px);
                 width: w;
-                height: root.cw * 9 / 16 + 52px;
+                height: root.cw * 9 / 16 + 66px;
                 on: p.on;
                 clicked => { S.do("preset", p.name); }
                 MiniDesk { width: parent.width - 16px; screen: 1100; scene: "show"; look: p.look; wall: p.wall; has-wall: p.has-wall; time: S.time; day: S.day; border-radius: 10px; }
                 Label { text: p.name; horizontal-alignment: center; font-weight: 700; color: p.on ? Theme.accent : Theme.text; height: 16px; }
-                Label { text: p.desc; horizontal-alignment: center; font-size: 11px; color: Theme.subtext; height: 14px; }
+                Label { text: p.desc; horizontal-alignment: center; vertical-alignment: top; wrap: word-wrap; font-size: 11px; color: Theme.subtext; height: 28px; }
             }
         }
         Row {
@@ -636,7 +644,7 @@ component WallpapersPage inherits Page {
         HorizontalLayout {
             spacing: 8px;
             alignment: start;
-            for t in [{ i: 3, n: "Live" }, { i: 0, n: "NanoOS" }, { i: 1, n: "Yours" }, { i: 2, n: "Videos" }]: Chip { text: t.n; on: S.wall-tab == t.i; clicked => { S.wall-tab = t.i; S.do("wall-tab", ""); } }
+            for t in S.wall-tabs: Chip { text: t.name; on: S.wall-tab == t.id; clicked => { S.wall-tab = t.id; S.do("wall-tab", ""); } }
         }
         if S.walls.length == 0: Label { text: "Nothing here yet. Add a folder below."; color: Theme.subtext; }
         Rectangle {
@@ -892,9 +900,73 @@ component KeysPage inherits Page {
     }
 }
 
+component PartLine inherits HorizontalLayout {
+    in property <PartItem> p;
+    height: 30px;
+    spacing: 12px;
+    Icon { image: root.p.ok ? Icons.check : Icons.close; tint: root.p.ok ? Theme.good : Theme.danger; width: 15px; y: (parent.height - self.height) / 2; }
+    Label { text: root.p.name; width: 104px; font-weight: 600; }
+    Label { text: root.p.what; color: root.p.ok ? Theme.subtext : Theme.text; horizontal-stretch: 1; }
+}
+
+component AboutPage inherits Page {
+    title: "About";
+    desc: "This computer, and what Flakes can use on it.";
+    Card {
+        HorizontalLayout {
+            spacing: 22px;
+            Rectangle {
+                width: 96px;
+                height: 96px;
+                border-radius: 26px;
+                background: Theme.accent.with-alpha(0.12);
+                Logo { width: 58px; height: 58px; }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 5px;
+                horizontal-stretch: 1;
+                Label { text: S.about-name; font-size: 24px; font-weight: 800; }
+                Label { text: S.about-line; color: Theme.subtext; }
+            }
+            VerticalLayout { alignment: center; Btn { text: "Check again"; has-icon: true; icon: Icons.restart; clicked => { S.do("about", ""); } } }
+        }
+    }
+    Card {
+        title: "What it needs";
+        VerticalLayout { spacing: 2px; for p in S.about-needs: PartLine { p: p; } }
+    }
+    Card {
+        title: "What it uses";
+        desc: "All optional: without one of them only its part is missing.";
+        Rectangle {
+            height: ceil(S.about-uses.length / 2) * 32px;
+            for p[i] in S.about-uses: PartLine { x: mod(i, 2) * parent.width / 2; y: floor(i / 2) * 32px; width: parent.width / 2 - 12px; p: p; }
+        }
+    }
+    if S.about-command != "": Card {
+        title: "To add what is missing";
+        HorizontalLayout {
+            spacing: 14px;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: cmd.preferred-height + 20px;
+                border-radius: 12px;
+                background: #00000040;
+                cmd := Label { x: 14px; width: parent.width - 28px; text: S.about-command; font-family: "monospace"; wrap: word-wrap; overflow: clip; }
+            }
+            VerticalLayout { alignment: center; Btn { text: "Copy"; primary: true; has-icon: true; icon: Icons.clipboard; clicked => { S.do("copy", S.about-command); } } }
+        }
+    }
+    Card {
+        Row { title: "Source code"; desc: "Flakes is free software (GPL), made with Rust and Slint."; VerticalLayout { alignment: center; Btn { text: "Open GitHub"; clicked => { S.do("link", ""); } } } }
+        Row { title: "Something does not work?"; desc: "Write it there, with what \"flakes doctor\" prints in a terminal."; VerticalLayout { alignment: center; Btn { text: "Report it"; clicked => { S.do("link", "/issues"); } } } }
+    }
+}
+
 export component Settings inherits Window {
     title: "Flakes Settings";
-    icon: @image-url("logo.svg");
+    icon: @image-url("../../data/icons/flakes.svg");
     preferred-width: 1180px;
     preferred-height: 780px;
     min-width: 900px;
@@ -955,7 +1027,7 @@ export component Settings inherits Window {
                     for n in root.query != "" ? [] : [
                         { id: "Look", icon: Icons.sparkles }, { id: "Colours", icon: Icons.palette }, { id: "Bar", icon: Icons.bar },
                         { id: "Dock", icon: Icons.dock }, { id: "Windows", icon: Icons.window }, { id: "Cursor", icon: Icons.cursor }, { id: "Wallpapers", icon: Icons.picture },
-                        { id: "Widgets", icon: Icons.widgets }, { id: "Fastfetch", icon: Icons.fetch }, { id: "Apps", icon: Icons.terminal }, { id: "Share", icon: Icons.share }, { id: "Keys", icon: Icons.keyboard },
+                        { id: "Widgets", icon: Icons.widgets }, { id: "Fastfetch", icon: Icons.fetch }, { id: "Apps", icon: Icons.terminal }, { id: "Share", icon: Icons.share }, { id: "Keys", icon: Icons.keyboard }, { id: "About", icon: Icons.info },
                     ]: NavItem { icon: n.icon; text: n.id; on: root.page == n.id; clicked => { root.go(n.id); } }
                     Rectangle { vertical-stretch: 1; }
                     Label { text: "Flakes " + S.version; font-size: 11px; color: Theme.subtext; horizontal-alignment: center; }
@@ -977,6 +1049,7 @@ export component Settings inherits Window {
                 if root.page == "Apps": AppsPage { }
                 if root.page == "Share": SharePage { }
                 if root.page == "Keys": KeysPage { }
+                if root.page == "About": AboutPage { }
             }
         }
     }

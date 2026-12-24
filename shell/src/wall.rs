@@ -1,6 +1,6 @@
-//! The wallpaper library for the carousel: NanoOS wallpapers, yours, videos
-//! and live ones, with cached thumbnails and video hover previews. Setting
-//! one goes to flakes-wall.
+//! The wallpaper library for the carousel: live ones, Flakes' own, the ones
+//! of your distribution, yours and videos, with cached thumbnails and video
+//! hover previews. Setting one goes to flakes-wall.
 
 use crate::config::{cache_dir, expand, Config};
 use std::path::{Path, PathBuf};
@@ -12,6 +12,7 @@ pub enum Kind { Image, Video, Live }
 pub struct Wall { pub name: String, pub path: String, pub kind: Kind }
 
 pub const LIVE: &[(&str, &str)] = &[
+    ("logo", "Your logo, glowing in the snow"),
     ("snow", "Snowfall over the mountains"),
     ("aurora", "Aurora"),
     ("sunset", "Mountain sunset (follows the time of day)"),
@@ -29,31 +30,62 @@ fn pretty(p: &Path) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// tab 0: NanoOS, 1: yours, 2: videos, 3: live
+/// The tabs: number for `list`, and name. Your distribution has one if it
+/// comes with wallpapers.
+pub fn tabs() -> Vec<(i32, String)> {
+    let mut v = vec![(3, "Live".to_string()), (0, "Flakes".into())];
+    if !distribution().is_empty() { v.push((4, crate::distro::this().short().into())); }
+    v.extend([(1, "Yours".into()), (2, "Videos".into())]);
+    v
+}
+
+/// The tab this wallpaper is in.
+pub fn tab_of(path: &str) -> i32 {
+    if path.starts_with("live:") || path.is_empty() { return 3; }
+    let under = |d: &Path| Path::new(path).starts_with(d);
+    if crate::config::data_dirs().iter().any(|d| under(d)) { return 0; }
+    if crate::config::app_dirs().iter().skip(1).any(|d| under(d)) { return 4; }
+    if VIDEO_EXT.contains(&ext(Path::new(path)).as_str()) { 2 } else { 1 }
+}
+
+/// The wallpapers this distribution comes with: Plasma's kind (a folder with
+/// every size) and plain pictures.
+fn distribution() -> Vec<Wall> {
+    let dirs: Vec<PathBuf> = crate::config::app_dirs().into_iter().skip(1).collect();
+    let mut v = vec![];
+    // the same picture often has several names
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |name: String, p: &Path| if seen.insert(std::fs::canonicalize(p).unwrap_or_else(|_| p.into())) { v.push(Wall { name, path: p.to_string_lossy().into(), kind: Kind::Image }) };
+    let picture = |p: &Path| IMAGE_EXT.contains(&ext(p).as_str());
+    for d in &dirs {
+        let mut sets: Vec<PathBuf> = std::fs::read_dir(d.join("wallpapers")).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+        sets.sort();
+        for s in sets {
+            if picture(&s) { add(pretty(&s), &s); continue; }
+            let images = s.join("contents/images");
+            // the biggest: 3840x2160.jpg
+            let size = |p: &Path| p.file_stem().and_then(|n| n.to_string_lossy().split_once('x').and_then(|(w, h)| Some(w.parse::<u64>().ok()? * h.parse::<u64>().ok()?))).unwrap_or(0);
+            let mut best: Vec<PathBuf> = std::fs::read_dir(&images).map(|r| r.flatten().map(|e| e.path()).filter(|p| picture(p)).collect()).unwrap_or_default();
+            best.sort_by_key(|p| std::cmp::Reverse(size(p)));
+            if let Some(b) = best.first() { add(pretty(&s), b); }
+        }
+        files(&d.join("backgrounds"), 3, &mut |p| if picture(p) { add(pretty(p), p) });
+    }
+    v
+}
+
+/// The wallpapers of a tab.
 pub fn list(cfg: &Config, tab: i32) -> Vec<Wall> {
     let mut v = vec![];
     match tab {
         0 => {
-            let mut dirs: Vec<String> = crate::config::data_dirs().iter().map(|d| d.join("wallpapers").to_string_lossy().into_owned()).collect();
-            dirs.push("/usr/share/backgrounds/nanoos".into());
             // the same picture may be in two of them (NixOS: the system's and the store's)
             let mut names = std::collections::HashSet::new();
-            for d in dirs {
-                files(Path::new(&d), 1, &mut |p| if IMAGE_EXT.contains(&ext(p).as_str()) && names.insert(p.file_name().map(|n| n.to_owned())) { v.push(Wall { name: pretty(p), path: p.to_string_lossy().into(), kind: Kind::Image }) });
-            }
-            if let Ok(rd) = std::fs::read_dir("/usr/share/wallpapers") {
-                let mut sets: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("NanoOS"))).collect();
-                sets.sort();
-                for s in sets {
-                    let imgs = s.join("contents/images");
-                    let best = ["3840x2160.jpg", "3840x2160.png", "2560x1440.jpg", "1920x1080.jpg"].iter().map(|f| imgs.join(f)).find(|p| p.exists());
-                    if let Some(b) = best {
-                        let name = s.file_name().map(|n| n.to_string_lossy().replace("NanoOS-", "NanoOS ")).unwrap_or_default();
-                        v.push(Wall { name, path: b.to_string_lossy().into(), kind: Kind::Image });
-                    }
-                }
+            for d in crate::config::data_dirs() {
+                files(&d.join("wallpapers"), 1, &mut |p| if IMAGE_EXT.contains(&ext(p).as_str()) && names.insert(p.file_name().map(|n| n.to_owned())) { v.push(Wall { name: pretty(p), path: p.to_string_lossy().into(), kind: Kind::Image }) });
             }
         }
+        4 => return distribution(),
         1 | 2 => {
             let want: &[&str] = if tab == 1 { IMAGE_EXT } else { VIDEO_EXT };
             for d in &cfg.wallpaper.dirs {
@@ -100,13 +132,14 @@ pub fn thumb_path(path: &str) -> PathBuf {
 pub fn thumbnail(w: &Wall) -> Option<PathBuf> {
     if w.kind == Kind::Live {
         let id = w.path.trim_start_matches("live:");
-        let mut found: Vec<String> = crate::config::data_dirs().iter().map(|d| d.join(format!("live/{id}.jpg")).to_string_lossy().into_owned()).collect();
-        found.push(cache_dir().join(format!("live-{id}.jpg")).to_string_lossy().into_owned());
-        for p in found {
-            if Path::new(&p).exists() { return Some(PathBuf::from(p)); }
-        }
-        // flakes-wall can draw one
-        let dest = cache_dir().join(format!("live-{id}.jpg"));
+        // flakes-wall draws the logo's: every distribution has another one
+        let dest = if id == "logo" {
+            let logo = Config::load().logo;
+            let key = crate::sys::fnv(&format!("{logo} {} {} {}", crate::distro::this().id, env!("CARGO_PKG_VERSION"), std::fs::metadata(crate::config::expand(&logo)).map(|m| m.len()).unwrap_or(0)));
+            cache_dir().join(format!("live-logo-{key:x}.jpg"))
+        } else { cache_dir().join(format!("live-{id}.jpg")) };
+        let shipped = crate::config::data_dirs().into_iter().map(|d| d.join(format!("live/{id}.jpg")));
+        if let Some(p) = shipped.chain([dest.clone()]).find(|p| p.exists()) { return Some(p); }
         crate::sys::run("flakes-wall", &["snapshot", id, &dest.to_string_lossy()]);
         return dest.exists().then_some(dest);
     }
@@ -169,6 +202,13 @@ pub fn current(cfg: &Config) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tabs_of_wallpapers() {
+        assert_eq!((tab_of("live:logo"), tab_of(""), tab_of("/home/me/a.JPG"), tab_of("/home/me/a.webm")), (3, 3, 1, 2));
+        assert_eq!((tab_of("/usr/share/flakes/wallpapers/Glacier.jpg"), tab_of("/usr/share/backgrounds/f45/f45.webp"), tab_of("/usr/share/wallpapers/Next/contents/images/1920x1080.png")), (0, 4, 4));
+        // every tab has a name and works
+        for (i, name) in tabs() { assert!(!name.is_empty()); list(&Config::default(), i); }
+    }
     #[test]
     fn a_wallpaper_that_moved() {
         assert_eq!(present("live:aurora"), "live:aurora");

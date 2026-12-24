@@ -9,12 +9,12 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// ID|NAME|CODE POINT|VIEW BOX|PATH, made by devtools/logos.py.
+/// ID|NAME|CODE POINT|COLOURS|VIEW BOX|PATH, made by devtools/logos.py.
 const LOGOS: &str = include_str!("logos.txt");
 const NANOOS: &str = include_str!("../ui/icons/nanoos-n.svg");
 const FLAKES: &str = include_str!("../ui/icons/flakes.svg");
 
-struct Drawing { name: &'static str, code: u32, view: &'static str, path: &'static str }
+struct Drawing { name: &'static str, code: u32, colors: &'static str, view: &'static str, path: &'static str }
 
 /// IDs that share a logo with another one.
 fn same_as(id: &str) -> &str {
@@ -32,16 +32,16 @@ fn same_as(id: &str) -> &str {
 fn drawing(id: &str) -> Option<Drawing> {
     let id = same_as(id);
     LOGOS.lines().find(|l| l.split('|').next() == Some(id)).and_then(|l| {
-        let mut f = l.splitn(5, '|').skip(1);
-        Some(Drawing { name: f.next()?, code: u32::from_str_radix(f.next()?, 16).ok()?, view: f.next()?, path: f.next()? })
+        let mut f = l.splitn(6, '|').skip(1);
+        Some(Drawing { name: f.next()?, code: u32::from_str_radix(f.next()?, 16).ok()?, colors: f.next()?, view: f.next()?, path: f.next()? })
     })
 }
 
 fn svg(d: &Drawing) -> String { format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{}\" width=\"128\" height=\"128\"><path fill=\"#fff\" d=\"{}\"/></svg>", d.view, d.path) }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Logo {
-    /// one colour: shown in the accent colour
+pub enum Logo {
+    /// one colour (an SVG): shown in the accent colour
     Drawn(String),
     /// a picture with colours of its own
     Picture(PathBuf),
@@ -75,13 +75,9 @@ fn installed(icon: &str) -> Option<PathBuf> {
 
 /// The logo for the `logo` setting: "" is this distribution's, "flakes" the
 /// snowflake, an ID ("arch", "linux") that one's, a path your own picture.
-/// The second value: draw it in the accent colour.
-pub fn image(choice: &str) -> (Image, bool) {
-    // every window has one, and Settings shows them all: made once
-    thread_local! { static MADE: RefCell<HashMap<String, (Image, bool)>> = RefCell::new(HashMap::new()); }
-    if let Some(x) = MADE.with(|m| m.borrow().get(choice).cloned()) { return x; }
+pub fn find(choice: &str) -> Logo {
     let own = || logo_of(&this(), installed);
-    let logo = match choice.trim() {
+    match choice.trim() {
         "" => own(),
         "flakes" => Logo::Drawn(FLAKES.into()),
         "nanoos" => Logo::Drawn(NANOOS.into()),
@@ -90,7 +86,33 @@ pub fn image(choice: &str) -> (Image, bool) {
             if p.is_file() { Logo::Picture(p) } else { own() }
         }
         id => drawing(id).map(|d| Logo::Drawn(svg(&d))).unwrap_or_else(own),
-    };
+    }
+}
+
+/// The colours of what `find` shows, one or two, "#rrggbb"; none if it has no
+/// clear ones.
+pub fn colors(choice: &str) -> Vec<String> { colors_of(choice.trim(), &this()) }
+
+fn colors_of(choice: &str, d: &Distro) -> Vec<String> {
+    let list = |c: &str| c.split('/').filter(|x| !x.is_empty()).map(|x| format!("#{x}")).collect::<Vec<_>>();
+    match choice {
+        "flakes" | "nanoos" => list("7cc4ff/b39cff"),
+        "" if d.id == "nanoos" => list("7cc4ff/b39cff"),
+        "" => match drawing(&d.id) {
+            Some(x) => list(x.colors),
+            None if !d.color.is_empty() => vec![d.color.clone()],
+            None => d.like.iter().find_map(|l| drawing(l)).map(|x| list(x.colors)).unwrap_or_default(),
+        },
+        c => drawing(c).map(|x| list(x.colors)).unwrap_or_default(),
+    }
+}
+
+/// `find` as a picture for Slint. The second value: draw it in the accent colour.
+pub fn image(choice: &str) -> (Image, bool) {
+    // every window has one, and Settings shows them all: made once
+    thread_local! { static MADE: RefCell<HashMap<String, (Image, bool)>> = RefCell::new(HashMap::new()); }
+    if let Some(x) = MADE.with(|m| m.borrow().get(choice).cloned()) { return x; }
+    let logo = find(choice);
     let (img, tint) = match &logo {
         Logo::Drawn(s) => (Image::load_from_svg_data(s.as_bytes()).ok(), true),
         Logo::Picture(p) => (Image::load_from_path(p).ok(), false),
@@ -113,7 +135,7 @@ pub fn all() -> Vec<(String, String)> {
 /// The name of a `logo` setting, for people.
 pub fn name_of(choice: &str) -> String {
     match choice {
-        "" => this().name,
+        "" => this().short().into(),
         "flakes" => "Flakes".into(),
         "nanoos" => "NanoOS".into(),
         c if c.starts_with('/') || c.starts_with('~') => "Your picture".into(),
@@ -170,6 +192,16 @@ mod tests {
         assert!(image("flakes").0.size().width > 0);
         // a picture that is not there: the distribution's
         assert_eq!(image("/nowhere/logo.png").0.size(), image("").0.size());
+    }
+    #[test]
+    fn colours_of_the_projects() {
+        let cachy = d("ID=cachyos\nID_LIKE=arch\nANSI_COLOR=\"38;2;23;147;209\"\n");
+        assert_eq!(colors_of("", &cachy), ["#00ccaa", "#01ccff"]);
+        assert_eq!(colors_of("debian", &cachy), ["#d70a53"]);
+        assert_eq!(colors_of("", &d("ID=some-remix\nID_LIKE=fedora\nANSI_COLOR=\"0;38;2;1;2;3\"\n")), ["#010203"]);
+        assert_eq!(colors_of("", &d("ID=some-remix\nID_LIKE=ubuntu\n")), ["#e95420", "#9b3a86"]);
+        assert!(colors_of("/a/picture.png", &cachy).is_empty() && colors_of("", &d("ID=unknown\n")).is_empty());
+        for (id, _) in all() { for c in colors_of(&id, &cachy) { assert!(c.len() == 7 && u32::from_str_radix(&c[1..], 16).is_ok(), "{id} {c}"); } }
     }
     #[test]
     fn signs() {

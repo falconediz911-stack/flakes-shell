@@ -8,7 +8,7 @@ export global DockData {
     callback hover-changed(bool);
     callback activate(int);
     callback launch-new(int);
-    callback close(int);
+    callback close-window(int);
     callback apps();
 }
 
@@ -25,7 +25,7 @@ export component Dock inherits Window {
     }
 
     // name of the hovered app, above it
-    if root.hover >= 0 && root.hover < DockData.items.length && !DockData.hidden: Rectangle {
+    if root.hover >= 0 && root.hover <= DockData.items.length && !DockData.hidden: Rectangle {
         property <length> cx: tray.x + 14px + root.hover * root.step + root.icon-size / 2;
         x: max(4px, min(root.width - self.width - 4px, self.cx - self.width / 2));
         y: tray.y - 34px;
@@ -35,7 +35,7 @@ export component Dock inherits Window {
         background: Theme.panel;
         border-width: 1px;
         border-color: Theme.line;
-        tip := Label { text: DockData.items[root.hover].name; font-size: 12px; }
+        tip := Label { text: root.hover < DockData.items.length ? DockData.items[root.hover].name : "All apps"; font-size: 12px; }
     }
 
     tray := Glass {
@@ -68,7 +68,7 @@ export component Dock inherits Window {
                 pointer-event(e) => {
                     if e.kind == PointerEventKind.up {
                         if e.button == PointerEventButton.middle { DockData.launch-new(i); }
-                        if e.button == PointerEventButton.right && item.running { DockData.close(i); }
+                        if e.button == PointerEventButton.right && item.running { DockData.close-window(i); }
                     }
                 }
                 clicked => { DockData.activate(i); }
@@ -88,15 +88,15 @@ export component Dock inherits Window {
             property <int> i: DockData.items.length;
             property <float> d: root.hover < 0 ? 9 : abs(self.i - root.hover);
             property <float> grow: max(0, 1 - self.d * 0.45);
-            property <length> size: root.icon-size * (0.82 + 0.25 * self.grow);
+            property <length> size: root.icon-size * (0.86 + 0.3 * self.grow);
             x: 9px + self.i * root.step + (root.step - self.size) / 2;
-            y: parent.height - self.size - 11px - 8px * self.grow;
+            y: parent.height - self.size - 11px - root.icon-size * 0.07 - 8px * self.grow;
             width: self.size;
             height: self.size;
             border-radius: self.size / 3.2;
             background: Theme.surface2.with-alpha(0.8);
             animate size, y { duration: 140ms; easing: ease-out; }
-            Icon { image: Icons.apps; width: parent.width * 0.45; height: self.width; }
+            Icon { image: Icons.apps; width: parent.width * 0.48; height: self.width; }
             TouchArea {
                 changed has-hover => { if self.has-hover { root.hover = parent.i; } }
                 clicked => { DockData.apps(); }

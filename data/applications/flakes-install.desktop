@@ -4,6 +4,6 @@ Name=Set up Flakes
 Comment=Set up the Flakes shell for Hyprland (login entries, your config, presets)
 Exec=flakes-install
 Terminal=true
-Icon=preferences-desktop-theme
+Icon=flakes
 Categories=Settings;System;
 Keywords=flakes;hyprland;install;setup;

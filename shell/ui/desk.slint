@@ -14,7 +14,7 @@ export component Overview inherits Window {
     in property <float> aspect: 16 / 9;
     callback go(int);
     callback focus-window(string);
-    callback close();
+    callback leave();
     public function start() { root.open = true; fs.focus(); }
     property <int> cols: min(5, max(1, root.workspaces.length));
     property <int> rows: ceil(root.workspaces.length / root.cols);
@@ -26,10 +26,10 @@ export component Overview inherits Window {
     Rectangle {
         background: #04070d.with-alpha(root.open ? 0.55 : 0);
         animate background { duration: Theme.med; }
-        TouchArea { clicked => { root.close(); } }
+        TouchArea { clicked => { root.leave(); } }
     }
     fs := FocusScope {
-        key-pressed(e) => { if e.text == Key.Escape { root.close(); return accept; } reject }
+        key-pressed(e) => { if e.text == Key.Escape { root.leave(); return accept; } reject }
     }
     for ws[i] in root.workspaces: Rectangle {
         property <int> c-ix: mod(i, root.cols);
@@ -140,18 +140,21 @@ export component Desk inherits Window {
 
 export struct WallItem { name: string, thumb: image, loaded: bool, kind: string, path: string, current: bool }
 
+export struct WallTab { id: int, name: string }
+
 export component Carousel inherits Window {
     in-out property <bool> open: false;
     in property <[WallItem]> items;
     in-out property <int> index: 0;
+    // which of the tabs, from the left
     in-out property <int> tab: 0;
-    in property <[string]> tabs: ["NanoOS", "Yours", "Videos", "Live"];
+    in property <[WallTab]> tabs;
     in property <image> preview;
     in property <bool> has-preview: false;
     callback tab-changed(int);
     callback index-changed(int);
     callback apply(int);
-    callback close();
+    callback leave();
     public function start() { root.open = true; fs.focus(); }
     property <float> pos: root.index;
     animate pos { duration: Theme.med; easing: cubic-bezier(0.2, 1, 0.3, 1); }
@@ -160,6 +163,7 @@ export component Carousel inherits Window {
     background: transparent;
     default-font-family: Theme.font;
 
+    function go(i: int) { root.tab = i; root.tab-changed(root.tabs[i].id); }
     function move(d: int) {
         if root.items.length == 0 { return; }
         root.index = max(0, min(root.items.length - 1, root.index + d));
@@ -170,19 +174,19 @@ export component Carousel inherits Window {
         background: #04070d.with-alpha(root.open ? 0.5 : 0);
         animate background { duration: Theme.med; }
         TouchArea {
-            clicked => { root.close(); }
+            clicked => { root.leave(); }
             scroll-event(e) => { root.move(e.delta-y > 0 || e.delta-x > 0 ? -1 : 1); accept }
         }
     }
     fs := FocusScope {
         key-pressed(e) => {
-            if e.text == Key.Escape { root.close(); return accept; }
+            if e.text == Key.Escape { root.leave(); return accept; }
             if e.text == Key.RightArrow { root.move(1); return accept; }
             if e.text == Key.LeftArrow { root.move(-1); return accept; }
             if e.text == Key.Home { root.move(-100000); return accept; }
             if e.text == Key.End { root.move(100000); return accept; }
-            if e.text == Key.Tab { root.tab = mod(root.tab + 1, root.tabs.length); root.tab-changed(root.tab); return accept; }
-            if e.text == Key.Backtab { root.tab = mod(root.tab + root.tabs.length - 1, root.tabs.length); root.tab-changed(root.tab); return accept; }
+            if e.text == Key.Tab { root.go(mod(root.tab + 1, root.tabs.length)); return accept; }
+            if e.text == Key.Backtab { root.go(mod(root.tab + root.tabs.length - 1, root.tabs.length)); return accept; }
             if e.text == Key.Return { root.apply(root.index); return accept; }
             reject
         }
@@ -202,8 +206,8 @@ export component Carousel inherits Window {
             border-radius: 22px;
             background: i == root.tab ? Theme.accent : tta.has-hover ? Theme.surface2 : Theme.panel;
             animate background { duration: Theme.fast; }
-            tta := TouchArea { clicked => { root.tab = i; root.tab-changed(i); } }
-            tl := Label { text: t; font-weight: 600; color: i == root.tab ? Theme.on-accent : Theme.text; horizontal-alignment: center; }
+            tta := TouchArea { clicked => { root.go(i); } }
+            tl := Label { text: t.name; font-weight: 600; color: i == root.tab ? Theme.on-accent : Theme.text; horizontal-alignment: center; }
         }
     }
 

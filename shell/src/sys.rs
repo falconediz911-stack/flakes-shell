@@ -2,10 +2,13 @@
 //! usual tools (wpctl, nmcli, bluetoothctl, powerprofilesctl, playerctl,
 //! brightnessctl) and /proc, /sys.
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 
+/// What a program prints. In English, whatever your language is: nmcli and
+/// others translate even the output that is made for programs.
 pub fn out(cmd: &str, args: &[&str]) -> Option<String> {
-    let o = Command::new(cmd).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let o = Command::new(cmd).args(args).env("LC_ALL", "C.UTF-8").env_remove("LANGUAGE").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
@@ -38,11 +41,30 @@ pub fn strftime(fmt: &str) -> String {
     }
 }
 
-/// Your terminal, or if that is not installed the first one that is.
-pub fn terminal(wanted: &str) -> String {
-    let bin = wanted.split_whitespace().next().unwrap_or("");
-    if bin.starts_with('/') || have(bin) { return wanted.into(); }
-    ["kitty", "ghostty", "foot", "alacritty", "wezterm", "konsole", "gnome-terminal", "xterm"].iter().find(|t| have(t)).map(|t| t.to_string()).unwrap_or_else(|| wanted.into())
+/// Can this command line be run (its first word)?
+pub fn runs(line: &str) -> bool {
+    let bin = line.split_whitespace().next().unwrap_or("");
+    if bin.starts_with('/') { Path::new(bin).exists() } else { !bin.is_empty() && have(bin) }
+}
+
+pub const TERMINALS: &[&str] = &["kitty", "ghostty", "foot", "alacritty", "wezterm", "konsole", "ptyxis", "gnome-terminal", "kgx", "cosmic-term", "xfce4-terminal", "x-terminal-emulator", "xterm"];
+pub const FILES: &[&str] = &["dolphin", "nautilus", "thunar", "nemo", "pcmanfm-qt", "pcmanfm", "cosmic-files", "io.elementary.files", "caja"];
+pub const BROWSERS: &[&str] = &["firefox", "firefox-esr", "zen-browser", "zen", "librewolf", "brave", "brave-browser", "google-chrome-stable", "google-chrome", "chromium", "chromium-browser",
+    "vivaldi-stable", "vivaldi", "microsoft-edge-stable", "opera", "helium-browser", "epiphany", "falkon"];
+
+/// Your choice, or if that is not installed the first one of `others` that is.
+pub fn or_first(wanted: &str, others: &[&str]) -> String {
+    if runs(wanted) { return wanted.into(); }
+    others.iter().find(|t| have(t)).map(|t| t.to_string()).unwrap_or_else(|| wanted.into())
+}
+
+pub fn terminal(wanted: &str) -> String { or_first(wanted, TERMINALS) }
+
+/// `cmd` in a window of that terminal. Most know xterm's -e.
+pub fn in_terminal(term: &str, cmd: &str) -> String {
+    let bin = term.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("");
+    let flag = match bin { "gnome-terminal" | "ptyxis" | "kgx" | "cosmic-term" => "--", "xfce4-terminal" => "-x", _ => "-e" };
+    format!("{term} {flag} {cmd}")
 }
 
 // ------------------------------------------------------------ sound
@@ -50,27 +72,52 @@ pub fn terminal(wanted: &str) -> String {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Audio { pub volume: f32, pub muted: bool, pub mic: f32, pub mic_muted: bool }
 
-fn wp_get(dev: &str) -> (f32, bool) {
-    // "Volume: 0.45 [MUTED]"
-    let s = out("wpctl", &["get-volume", dev]).unwrap_or_default();
-    let v = s.split_whitespace().nth(1).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
-    (v, s.contains("MUTED"))
+// PipeWire's wpctl; pactl where PulseAudio still is the sound server
+const SINK: &str = "@DEFAULT_AUDIO_SINK@";
+const SOURCE: &str = "@DEFAULT_AUDIO_SOURCE@";
+
+fn sound(dev: &str) -> (f32, bool) {
+    if have("wpctl") {
+        // "Volume: 0.45 [MUTED]"
+        let s = out("wpctl", &["get-volume", dev]).unwrap_or_default();
+        return (s.split_whitespace().nth(1).and_then(|x| x.parse().ok()).unwrap_or(0.0), s.contains("MUTED"));
+    }
+    let (kind, dev) = if dev == SINK { ("sink", "@DEFAULT_SINK@") } else { ("source", "@DEFAULT_SOURCE@") };
+    let get = |what: &str| out("pactl", &[&format!("get-{kind}-{what}"), dev]).unwrap_or_default();
+    (percent(&get("volume")) / 100.0, get("mute").contains("yes"))
+}
+
+/// The first "45%" in a text.
+fn percent(s: &str) -> f32 { s.split_whitespace().find_map(|w| w.strip_suffix('%')?.parse().ok()).unwrap_or(0.0) }
+
+fn sound_set(dev: &str, volume: f32) {
+    let v = volume.clamp(0.0, 1.0);
+    if have("wpctl") { run("wpctl", &["set-volume", "-l", "1.0", dev, &format!("{v:.2}")]); return; }
+    let (kind, dev) = if dev == SINK { ("sink", "@DEFAULT_SINK@") } else { ("source", "@DEFAULT_SOURCE@") };
+    run("pactl", &[&format!("set-{kind}-volume"), dev, &format!("{:.0}%", v * 100.0)]);
+}
+
+fn sound_mute(dev: &str, how: &str) {
+    if have("wpctl") { run("wpctl", &["set-mute", dev, how]); return; }
+    let (kind, dev) = if dev == SINK { ("sink", "@DEFAULT_SINK@") } else { ("source", "@DEFAULT_SOURCE@") };
+    run("pactl", &[&format!("set-{kind}-mute"), dev, how]);
 }
 
 pub fn audio() -> Audio {
-    let (volume, muted) = wp_get("@DEFAULT_AUDIO_SINK@");
-    let (mic, mic_muted) = wp_get("@DEFAULT_AUDIO_SOURCE@");
+    let (volume, muted) = sound(SINK);
+    let (mic, mic_muted) = sound(SOURCE);
     Audio { volume, muted, mic, mic_muted }
 }
 
-pub fn set_volume(v: f32) { run("wpctl", &["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", &format!("{:.2}", v.clamp(0.0, 1.0))]); }
+pub fn set_volume(v: f32) { sound_set(SINK, v); }
 pub fn step_volume(up: bool) {
-    run("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "0"]);
-    run("wpctl", &["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", if up { "5%+" } else { "5%-" }]);
+    sound_mute(SINK, "0");
+    if have("wpctl") { run("wpctl", &["set-volume", "-l", "1.0", SINK, if up { "5%+" } else { "5%-" }]); return; }
+    sound_set(SINK, sound(SINK).0 + if up { 0.05 } else { -0.05 });
 }
-pub fn toggle_mute() { run("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]); }
-pub fn set_mic(v: f32) { run("wpctl", &["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SOURCE@", &format!("{:.2}", v.clamp(0.0, 1.0))]); }
-pub fn toggle_mic() { run("wpctl", &["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]); }
+pub fn toggle_mute() { sound_mute(SINK, "toggle"); }
+pub fn set_mic(v: f32) { sound_set(SOURCE, v); }
+pub fn toggle_mic() { sound_mute(SOURCE, "toggle"); }
 
 // ------------------------------------------------------------ brightness
 
@@ -87,13 +134,23 @@ pub fn step_brightness(up: bool) { run("brightnessctl", &["-c", "backlight", "se
 // ------------------------------------------------------------ network
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct NetState { pub kind: String, pub name: String, pub strength: i32, pub wifi_on: bool }
+pub struct NetState {
+    /// "ethernet", "wifi" or ""
+    pub kind: String,
+    pub name: String,
+    pub strength: i32,
+    pub wifi_on: bool,
+    /// this computer has Wi-Fi, and NetworkManager to switch it
+    pub has_wifi: bool,
+}
 
 pub fn network() -> NetState {
+    let Some(devices) = out("nmcli", &["-t", "-f", "TYPE,STATE,CONNECTION", "device"]) else { return links(Path::new("/sys/class/net")) };
     let mut n = NetState { wifi_on: out("nmcli", &["radio", "wifi"]).is_some_and(|s| s.trim() == "enabled"), ..Default::default() };
     // TYPE:STATE:CONNECTION
-    for l in out("nmcli", &["-t", "-f", "TYPE,STATE,CONNECTION", "device"]).unwrap_or_default().lines() {
+    for l in devices.lines() {
         let f: Vec<&str> = l.split(':').collect();
+        n.has_wifi |= f[0] == "wifi";
         if f.len() < 3 || f[1] != "connected" { continue; }
         if f[0] == "ethernet" && n.kind.is_empty() { n.kind = "ethernet".into(); n.name = f[2].into(); }
         if f[0] == "wifi" && n.kind != "ethernet" { n.kind = "wifi".into(); n.name = f[2].into(); }
@@ -101,6 +158,29 @@ pub fn network() -> NetState {
     if n.kind == "wifi" {
         for l in out("nmcli", &["-t", "-f", "ACTIVE,SIGNAL", "device", "wifi", "list", "--rescan", "no"]).unwrap_or_default().lines() {
             if let Some(s) = l.strip_prefix("yes:") { n.strength = s.parse().unwrap_or(0); }
+        }
+    }
+    n
+}
+
+/// Without NetworkManager (iwd, systemd-networkd, dhcpcd ...): what is
+/// connected, from the kernel. Then only to look at.
+fn links(net: &Path) -> NetState {
+    let mut n = NetState::default();
+    let mut devices: Vec<_> = std::fs::read_dir(net).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    devices.sort();
+    for d in devices {
+        // real ones, not bridges, tunnels and containers
+        if !d.join("device").exists() || std::fs::read_to_string(d.join("operstate")).unwrap_or_default().trim() != "up" { continue; }
+        let name = d.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        if !d.join("wireless").exists() { n.kind = "ethernet".into(); n.name = name; break; }
+        if n.kind.is_empty() {
+            let link = out("iw", &["dev", &name, "link"]).unwrap_or_default();
+            let get = |k: &str| link.lines().find_map(|l| l.trim().strip_prefix(k)).map(|v| v.trim().to_string());
+            // -90 dBm is hardly there, -40 is next to it
+            n.strength = get("signal:").and_then(|s| s.split_whitespace().next()?.parse::<i32>().ok()).map(|dbm| ((dbm + 90) * 2).clamp(5, 100)).unwrap_or(75);
+            n.name = get("SSID:").unwrap_or(name);
+            n.kind = "wifi".into();
         }
     }
     n
@@ -139,19 +219,21 @@ pub fn set_wifi(on: bool) { run("nmcli", &["radio", "wifi", if on { "on" } else 
 // ------------------------------------------------------------ bluetooth
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Bt { pub on: bool, pub connected: String }
+pub struct Bt { pub has: bool, pub on: bool, pub connected: String }
 
 #[derive(Clone, Debug, Default)]
 pub struct BtDev { pub mac: String, pub name: String, pub connected: bool, pub paired: bool }
 
 pub fn bluetooth() -> Bt {
     if !have("bluetoothctl") { return Bt::default(); }
-    let on = out("bluetoothctl", &["show"]).is_some_and(|s| s.contains("Powered: yes"));
+    // without an adapter: "No default controller available"
+    let show = out("bluetoothctl", &["show"]).unwrap_or_default();
+    let (has, on) = (show.contains("Powered:"), show.contains("Powered: yes"));
     let connected = if on {
         out("bluetoothctl", &["devices", "Connected"]).unwrap_or_default().lines().next()
             .and_then(|l| l.splitn(3, ' ').nth(2)).unwrap_or_default().to_string()
     } else { String::new() };
-    Bt { on, connected }
+    Bt { has, on, connected }
 }
 
 pub fn bt_devices() -> Vec<BtDev> {
@@ -202,18 +284,29 @@ pub fn battery() -> Option<Battery> {
     None
 }
 
-pub fn profile() -> String {
-    // asked every few seconds: busctl is quick, powerprofilesctl starts Python
-    out("busctl", &["--system", "get-property", "net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles", "ActiveProfile"])
-        .and_then(|s| s.split('"').nth(1).map(String::from))
-        .or_else(|| out("powerprofilesctl", &["get"]).map(|s| s.trim().to_string()))
-        .unwrap_or_else(|| "balanced".into())
+// power-profiles-daemon, or tuned (Fedora) under the same name. busctl is
+// quick and there with systemd; powerprofilesctl is a Python program.
+const PROFILES: [&str; 3] = ["net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles"];
+
+fn profiles_get(what: &str) -> Option<String> {
+    let [a, b, c] = PROFILES;
+    out("busctl", &["--system", "get-property", a, b, c, what])
 }
 
-pub fn set_profile(p: &str) { run("powerprofilesctl", &["set", p]); }
+/// "power-saver", "balanced", "performance", or "" where nothing manages it.
+pub fn profile() -> String {
+    profiles_get("ActiveProfile").and_then(|s| s.split('"').nth(1).map(String::from))
+        .or_else(|| out("powerprofilesctl", &["get"]).map(|s| s.trim().to_string())).unwrap_or_default()
+}
+
+pub fn set_profile(p: &str) {
+    if p.is_empty() { return; }
+    let [a, b, c] = PROFILES;
+    if !run("busctl", &["--system", "set-property", a, b, c, "ActiveProfile", "s", p]) { run("powerprofilesctl", &["set", p]); }
+}
 
 pub fn next_profile(cur: &str) -> &'static str {
-    let have_perf = out("powerprofilesctl", &["list"]).is_some_and(|s| s.contains("performance"));
+    let have_perf = profiles_get("Profiles").or_else(|| out("powerprofilesctl", &["list"])).is_some_and(|s| s.contains("performance"));
     match cur {
         "power-saver" => "balanced",
         "balanced" if have_perf => "performance",
@@ -290,7 +383,7 @@ fn percent_decode(s: &str) -> String {
 pub struct Info { pub os: String, pub kernel: String, pub cpu: String, pub gpu: String, pub user: String }
 
 pub fn info() -> Info {
-    let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default().lines()
+    let os = crate::distro::os_release().lines()
         .find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_string()).unwrap_or_else(|| "Linux".into());
     let kernel = out("uname", &["-r"]).unwrap_or_default().trim().to_string();
     let cpu = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default().lines()
@@ -360,7 +453,8 @@ impl Stats {
         let (tot, avail) = (kb("MemTotal:"), kb("MemAvailable:"));
         let ram = if tot > 0.0 { ((tot - avail) / tot) as f32 } else { 0.0 };
         let ram_text = format!("{:.1} / {:.0} GiB", (tot - avail) / 1048576.0, tot / 1048576.0);
-        let gpu = out("nvidia-smi", &["--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"])
+        // asking would wake a sleeping card (laptops with two), and keep it awake
+        let gpu = nvidia_awake(Path::new("/sys/bus/pci/devices")).then(|| out("nvidia-smi", &["--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"])).flatten()
             .and_then(|s| s.trim().lines().next()?.trim().parse::<f32>().ok()).map(|v| v / 100.0)
             .or_else(|| {
                 std::fs::read_dir("/sys/class/drm").ok()?.flatten()
@@ -370,6 +464,15 @@ impl Stats {
             .unwrap_or(0.0);
         (cpu.clamp(0.0, 1.0), ram, ram_text, gpu, cpu_temp())
     }
+}
+
+/// Is there an NVIDIA card, and is one awake?
+fn nvidia_awake(pci: &Path) -> bool {
+    let Ok(rd) = std::fs::read_dir(pci) else { return false };
+    rd.flatten().map(|e| e.path()).any(|d| {
+        let get = |f: &str| std::fs::read_to_string(d.join(f)).unwrap_or_default().trim().to_string();
+        get("vendor") == "0x10de" && get("class").starts_with("0x03") && get("power/runtime_status") != "suspended"
+    })
 }
 
 fn cpu_temp() -> i32 {
@@ -393,6 +496,57 @@ mod tests {
         assert_eq!(m.artist, "Band");
         assert_eq!(percent_decode("/tmp/a%20b.png"), "/tmp/a b.png");
         assert!(!parse_media("").has);
+    }
+    #[test]
+    fn terminals_and_their_flags() {
+        assert_eq!(in_terminal("kitty", "btop"), "kitty -e btop");
+        assert_eq!(in_terminal("/usr/bin/kgx --tab", "btop"), "/usr/bin/kgx --tab -- btop");
+        assert_eq!(in_terminal("xfce4-terminal", "btop"), "xfce4-terminal -x btop");
+        assert!(runs("sh -c true") && !runs("") && !runs("/nowhere/at-all") && !runs("no-such-program-1"));
+        assert_eq!(or_first("no-such-program-1 --x", &["no-such-program-2", "sh"]), "sh");
+        assert_eq!(or_first("no-such-program-1 --x", &[]), "no-such-program-1 --x");
+    }
+    #[test]
+    fn volumes() {
+        assert_eq!(percent("Volume: front-left: 29491 /  45% / -20,81 dB,   front-right: 65536 / 100% / 0,00 dB"), 45.0);
+        assert_eq!(percent(""), 0.0);
+    }
+    #[test]
+    fn without_networkmanager() {
+        let d = std::env::temp_dir().join(format!("flakes-net-test-{}", std::process::id()));
+        let dev = |name: &str, state: &str, dirs: &[&str]| {
+            for x in dirs { std::fs::create_dir_all(d.join(name).join(x)).unwrap(); }
+            std::fs::create_dir_all(d.join(name)).unwrap();
+            std::fs::write(d.join(name).join("operstate"), format!("{state}\n")).unwrap();
+        };
+        dev("docker0", "up", &[]);
+        dev("lo", "unknown", &[]);
+        assert_eq!(links(&d), NetState::default());
+        dev("wlan-test", "up", &["device", "wireless"]);
+        let n = links(&d);
+        assert_eq!((n.kind.as_str(), n.name.as_str(), n.strength, n.has_wifi), ("wifi", "wlan-test", 75, false));
+        // the cable is what is used
+        dev("enp3s0", "down", &["device"]);
+        assert_eq!(links(&d).kind, "wifi");
+        dev("enp3s0", "up", &["device"]);
+        assert_eq!((links(&d).kind.as_str(), links(&d).name.as_str()), ("ethernet", "enp3s0"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn a_sleeping_nvidia_card() {
+        let d = std::env::temp_dir().join(format!("flakes-pci-test-{}", std::process::id()));
+        let dev = |id: &str, vendor: &str, class: &str, state: &str| {
+            std::fs::create_dir_all(d.join(id).join("power")).unwrap();
+            for (f, v) in [("vendor", vendor), ("class", class), ("power/runtime_status", state)] { std::fs::write(d.join(id).join(f), format!("{v}\n")).unwrap(); }
+        };
+        dev("0000:00:02.0", "0x8086", "0x030000", "active");
+        dev("0000:01:00.1", "0x10de", "0x040300", "active"); // its sound part
+        assert!(!nvidia_awake(&d));
+        dev("0000:01:00.0", "0x10de", "0x030000", "suspended");
+        assert!(!nvidia_awake(&d));
+        dev("0000:01:00.0", "0x10de", "0x030000", "active");
+        assert!(nvidia_awake(&d));
+        std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
     fn debian_packages() {

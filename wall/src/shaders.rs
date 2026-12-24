@@ -238,6 +238,67 @@ void main() {
 }
 "#;
 
+const LOGO: &str = r#"
+// the logo is in the middle half of these: how far its edge is (in logo
+// sizes, more than 0 inside), and its picture
+uniform sampler2D uShape;
+uniform sampler2D uPicture;
+uniform float uTint;
+uniform vec3 uBase;
+uniform vec3 uAccent;
+uniform vec3 uAccent2;
+
+void main() {
+    float asp = uRes.x / uRes.y;
+    vec2 uv = vec2(vUv.x * asp, vUv.y);
+    float t = uTime;
+    vec3 both = mix(uAccent, uAccent2, 0.5);
+    // a night in the logo's colour, lighter at the horizon
+    vec3 col = mix(uBase * 2.3, uBase * 0.4, smoothstep(0.12, 0.95, uv.y));
+    col += both * exp(-pow((uv.y - 0.24) * 3.4, 2.0)) * 0.13;
+    // slow lights in the sky
+    float one = fbm2(vec2(uv.x * 1.25 + t * 0.018, uv.y * 2.1 - t * 0.011));
+    float two = fbm2(vec2(uv.x * 1.6 - t * 0.014 + 9.0, uv.y * 1.7 + 4.0));
+    col += (uAccent * smoothstep(0.45, 0.95, one) * 0.22 + uAccent2 * smoothstep(0.5, 0.95, two) * 0.2) * smoothstep(0.1, 0.5, uv.y);
+    col += stars(vUv, t) * 0.55 * smoothstep(0.3, 0.9, uv.y);
+    col = mix(col, vec3(0.95, 0.98, 1.0), clamp(flakes(uv, 11.0, 0.3, t, 2.0) * 0.35, 0.0, 1.0));
+
+    // the logo, up like a moon
+    float size = 0.3;
+    vec2 p = (uv - vec2(asp * 0.5, 0.605)) / size;
+    vec2 q = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    float d = texture(uShape, clamp(q, 0.001, 0.999)).r - length(max(abs(p) - 1.0, 0.0));
+    float away = max(-d, 0.0);
+    vec3 ink = mix(uAccent, uAccent2, clamp(0.5 + (p.x - p.y) * 0.5, 0.0, 1.0));
+    float breath = 0.88 + 0.12 * sin(t * 0.6);
+    col += ink * (exp(-away * 3.2) * 0.3 + exp(-away * 13.0) * 0.36) * breath;
+    // light from above, and a gleam that passes now and then
+    vec3 face = mix(ink, vec3(1.0), 0.6 + 0.3 * smoothstep(-0.5, 0.5, p.y));
+    face += exp(-pow((p.x + p.y * 0.45 - (fract(t * 0.04) * 7.0 - 3.5)) * 4.5, 2.0)) * 0.3;
+    float px = 1.1 / (size * uRes.y);
+    vec4 pic = texture(uPicture, clamp(q, 0.001, 0.999));
+    col = uTint > 0.5 ? mix(col, min(face, vec3(1.0)), smoothstep(-px, px, d)) : mix(col, pic.rgb, pic.a);
+
+    // mountains against the light, mist between them
+    float near = exp(-abs(uv.x - asp * 0.5) * 1.1);
+    for (int i = 0; i < 4; i++) {
+        float fi = float(i);
+        float x = uv.x + 6.4 + fi * 4.3 + t * 0.0015 * (fi + 1.0);
+        float h = range(x, 0.31 - fi * 0.085, 0.36 - fi * 0.055, 1.05 + fi * 0.55, 31.0 + fi * 19.0);
+        float depth = max(h - uv.y, 0.0);
+        vec3 rock = mix(uBase * 1.7 + both * 0.045, uBase * 0.22, fi / 3.0);
+        rock += both * exp(-depth * 10.0) * (0.09 - fi * 0.022) * near;
+        rock += mix(both, vec3(1.0), 0.35) * exp(-depth * 170.0) * (0.42 - fi * 0.11) * near;
+        rock += mix(uBase * 1.6, both, 0.12) * smoothstep(0.02, 0.24, depth) * (0.5 - fi * 0.16);
+        col = mix(col, rock, below(uv.y, h, 0.0012));
+    }
+    float s = flakes(uv, 6.0, 0.5, t, 5.0) * 0.55 + flakes(uv, 3.5, 0.85, t, 9.0) * 0.85;
+    col = mix(col, vec3(0.95, 0.98, 1.0), clamp(s, 0.0, 1.0) * 0.8);
+    col *= 1.0 - 0.28 * pow(length(vUv - 0.5) * 1.3, 2.0);
+    fragColor = vec4(col, 1.0);
+}
+"#;
+
 /// The fragment shader of a live wallpaper.
 pub fn fragment(id: &str) -> Option<String> {
     let body = match id {
@@ -245,12 +306,14 @@ pub fn fragment(id: &str) -> Option<String> {
         "aurora" => AURORA,
         "sunset" => SUNSET,
         "glacier" => GLACIER,
+        "logo" => LOGO,
         _ => return None,
     };
     Some(format!("{COMMON}{body}"))
 }
 
-/// (base, accent, accent2) for the shell's colours.
+/// (base, accent, accent2) for the shell's colours. ("logo" has its logo's:
+/// palette::from_colors.)
 pub fn palette(id: &str) -> (&'static str, &'static str, &'static str) {
     match id {
         "aurora" => ("#061217", "#5eead4", "#c084fc"),
@@ -259,5 +322,3 @@ pub fn palette(id: &str) -> (&'static str, &'static str, &'static str) {
         _ => ("#0a1424", "#8fd3ff", "#b9c8ff"),
     }
 }
-
-pub const IDS: &[&str] = &["snow", "aurora", "sunset", "glacier"];

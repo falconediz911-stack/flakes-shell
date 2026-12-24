@@ -29,6 +29,9 @@ mod weather;
 #[allow(dead_code)]
 mod desk;
 mod cursor;
+#[path = "../../shell/src/doctor.rs"]
+#[allow(dead_code)]
+mod doctor;
 #[path = "../../shell/src/distro.rs"]
 #[allow(dead_code)]
 mod distro;
@@ -105,6 +108,8 @@ const INDEX: &[(&str, &str, &str)] = &[
     ("Fastfetch", "Fastfetch", "neofetch pfetch system info terminal"), ("Fastfetch logo", "Fastfetch", "arch nanoos snowflake banner distro small"), ("Fastfetch icons", "Fastfetch", "nerd font symbols"),
     ("Fastfetch box", "Fastfetch", "frame boxed"),
     ("Fastfetch when a terminal opens", "Fastfetch", "zshrc bashrc fish start"),
+    ("About this computer", "About", "version distro distribution hyprland system info"), ("What is missing", "About", "doctor check install packages problem"),
+    ("Source code", "About", "github report bug help"),
 ];
 
 /// Titles first, then the other words; every typed word has to be there.
@@ -279,10 +284,10 @@ impl App {
         g.set_terminal(s(&c.apps.terminal));
         g.set_files(s(&c.apps.files));
         g.set_browser(s(&c.apps.browser));
-        let pick = |list: &[&str], cur: &str| model(list.iter().filter(|x| sys::have(x.split(' ').next().unwrap_or(""))).map(|x| FontItem { name: s(x), on: *x == cur }).collect());
-        g.set_terminals(pick(&["kitty", "ghostty", "foot", "alacritty", "wezterm", "konsole"], &c.apps.terminal));
-        g.set_file_apps(pick(&["xdg-open ~", "dolphin", "nautilus", "thunar", "nemo", "pcmanfm"], &c.apps.files));
-        g.set_browsers(pick(&["firefox", "google-chrome-stable", "chromium", "brave", "zen-browser", "vivaldi-stable", "librewolf"], &c.apps.browser));
+        let pick = |list: &[&str], cur: &str| model(list.iter().filter(|x| sys::runs(x)).take(7).map(|x| FontItem { name: s(x), on: *x == cur }).collect());
+        g.set_terminals(pick(sys::TERMINALS, &c.apps.terminal));
+        g.set_file_apps(pick(&[&["xdg-open ~"], sys::FILES].concat(), &c.apps.files));
+        g.set_browsers(pick(sys::BROWSERS, &c.apps.browser));
         g.set_fonts(model(self.fonts.borrow().iter().map(|f| FontItem { name: s(f), on: *f == c.look.font }).collect()));
         let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
         g.set_schemes(model(SCHEMES.iter().map(|(n, b, a, a2)| Scheme {
@@ -335,7 +340,7 @@ impl App {
         // the dock's apps
         if let Some(icons) = self.icons.borrow_mut().as_mut() {
             let apps = self.apps.borrow();
-            let find = |id: &str| apps.iter().find(|a| a.id == id || a.id.to_lowercase().ends_with(&format!(".{}", id.to_lowercase())) || a.id.eq_ignore_ascii_case(id));
+            let find = |id: &str| apps::by_id(&apps, id);
             let pinned: Vec<AppItem> = c.dock.pinned.iter().filter_map(|id| find(id).map(|a| AppItem { id: s(id), name: s(&a.name), icon: icons.image(&a.icon), on: true })).collect();
             let q = self.query.borrow().clone();
             let found = if q.trim().is_empty() { vec![] } else {
@@ -354,6 +359,31 @@ impl App {
         let c = self.cfg.borrow().clone();
         if let Err(e) = fetch::write(&c.fastfetch, &theme::target(&c)) { self.note(&format!("Could not write the fastfetch config: {e}")); }
         self.load_fetch();
+    }
+
+    /// The About page: this computer, what works and what is missing.
+    fn load_about(self: &Rc<Self>) {
+        std::thread::spawn(|| {
+            let d = distro::this();
+            let (needs, uses) = doctor::parts();
+            let command = doctor::command(doctor::family(&d), &needs.iter().chain(&uses).cloned().collect::<Vec<_>>());
+            let name = sys::info().os;
+            let kernel = sys::out("uname", &["-r"]).map(|k| k.split('-').next().unwrap_or("").trim().to_string()).unwrap_or_default();
+            let mut line = vec![format!("Flakes {}", env!("CARGO_PKG_VERSION"))];
+            if let Some(v) = doctor::hyprland() { line.push(format!("Hyprland {v}")); }
+            line.push(format!("Linux {kernel}"));
+            if !d.like.is_empty() { line.push(format!("based on {}", d.like.join(", "))); }
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(a) = app() else { return };
+                let g = a.ui.global::<S>();
+                let list = |v: Vec<doctor::Part>| model(v.into_iter().map(|p| PartItem { name: s(p.name), what: s(p.what), ok: p.ok }).collect());
+                g.set_about_name(s(name));
+                g.set_about_line(s(line.join("  ·  ")));
+                g.set_about_needs(list(needs));
+                g.set_about_uses(list(uses));
+                g.set_about_command(s(command));
+            });
+        });
     }
 
     fn fetch_soon(self: &Rc<Self>) {
@@ -520,8 +550,16 @@ impl App {
         });
     }
 
+    /// Another logo: the wallpaper with it changes too.
+    fn logo_changed(self: &Rc<Self>) {
+        self.thumbs.borrow_mut().remove("live:logo");
+        if *self.wall.borrow() == "live:logo" { self.save_now(); self.show_wall("live:logo".into()); }
+    }
+
     fn load_walls(self: &Rc<Self>) {
-        let tab = self.ui.global::<S>().get_wall_tab();
+        let g = self.ui.global::<S>();
+        if g.get_wall_tabs().row_count() == 0 { g.set_wall_tabs(model(wall::tabs().into_iter().map(|(id, name)| WallTab { id, name: s(name) }).collect())); }
+        let tab = g.get_wall_tab();
         let list: Vec<wall::Wall> = wall::list(&self.cfg.borrow(), tab);
         let cur = self.wall.borrow().clone();
         self.walls.set_vec(list.iter().map(|w| {
@@ -577,7 +615,14 @@ impl App {
                 let k = self.ui.global::<S>().get_pick().to_string();
                 self.set(|c| c.widgets.edit(&k, |w| w.color = h.to_string()));
             },
-            "page" => { if arg == "Wallpapers" { self.load_walls(); } if arg == "Share" { self.fill_rices(); } if arg == "Fastfetch" { self.load_fetch(); } }
+            "page" => { if arg == "Wallpapers" { self.load_walls(); } if arg == "Share" { self.fill_rices(); } if arg == "Fastfetch" { self.load_fetch(); } if arg == "About" { self.load_about(); } }
+            "about" => self.load_about(),
+            "copy" => {
+                let text = arg.to_string();
+                std::thread::spawn(move || if let Ok(mut c) = Command::new("wl-copy").arg(text).spawn() { let _ = c.wait(); });
+                self.note("Copied");
+            }
+            "link" => sys::spawn("xdg-open", &[&format!("{}{arg}", env!("CARGO_PKG_REPOSITORY"))]),
             "fetch-preset" => { self.set(|c| c.fastfetch.preset = arg.into()); self.write_fetch(); }
             "fetch-own" => {
                 self.set(|c| c.fastfetch.preset = String::new());
@@ -587,8 +632,7 @@ impl App {
             "fetch-try" => {
                 let term = sys::terminal(&self.cfg.borrow().apps.terminal);
                 let bin = term.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
-                // kitty runs what follows; the others want -e
-                let run = if bin == "kitty" { format!("{term} --hold fastfetch") } else { format!("{term} -e sh -c 'fastfetch; exec \"$SHELL\"'") };
+                let run = if bin == "kitty" { format!("{term} --hold fastfetch") } else { sys::in_terminal(&term, "sh -c 'fastfetch; exec \"$SHELL\"'") };
                 hypr::exec(&run);
             }
             "preset" => if let Some(p) = config::find_preset(arg) {
@@ -718,6 +762,7 @@ impl App {
         });
         g.on_text(|k, v| if let Some(a) = app() {
             let v = v.to_string();
+            let logo = a.cfg.borrow().logo.clone();
             let pick = a.ui.global::<S>().get_pick().to_string();
             a.set(|c| match k.as_str() {
                 "w-style" => c.widgets.edit(&pick, |w| w.style = v), "w-back" => c.widgets.edit(&pick, |w| w.back = v), "w-ink" => c.widgets.edit(&pick, |w| w.color = v),
@@ -733,6 +778,7 @@ impl App {
                 "browser" if !v.trim().is_empty() => c.apps.browser = v,
                 _ => {}
             });
+            if a.cfg.borrow().logo != logo { a.logo_changed(); }
         });
         g.on_shade(|c| if let Some(a) = app() { a.set_shade(format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue())) });
         g.on_moved(|k, x, y, size| if let Some(a) = app() { let k = k.to_string(); a.set(|c| c.widgets.edit(&k, |w| (w.x, w.y, w.size) = (x, y, size))) });
@@ -779,6 +825,7 @@ fn kind_of(path: &str) -> wall::Kind {
 }
 
 fn wall_name(path: &str) -> String {
+    if path == "live:logo" { return format!("{}, glowing in the snow", logo::name_of(&Config::load().logo)); }
     if let Some(id) = path.strip_prefix("live:") { return wall::LIVE.iter().find(|l| l.0 == id).map(|l| l.1.to_string()).unwrap_or_else(|| id.into()); }
     PathBuf::from(path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "The Flakes default".into())
 }
@@ -844,7 +891,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if std::env::var_os("SLINT_BACKEND").is_none() {
         let _ = slint::BackendSelector::new().backend_name("winit".into()).renderer_name("femtovg".into()).select();
     }
-    let _ = slint::set_xdg_app_id("org.nanoos.FlakesSettings");
+    let _ = slint::set_xdg_app_id("flakes-settings");
     let ui = Settings::new()?;
     let cfg = Config::load();
     let walls = Rc::new(VecModel::default());

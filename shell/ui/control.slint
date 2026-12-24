@@ -30,6 +30,8 @@ export global NotifData {
 export global ControlData {
     in property <string> user;
     in property <string> uptime;
+    in property <[string]> tiles: ["wifi", "bluetooth", "dnd", "gamemode", "nightlight", "profile", "rice", "overview"];
+    in property <bool> wired;
     in property <bool> wifi-on;
     in property <string> wifi-name;
     in property <bool> bt-on;
@@ -146,16 +148,16 @@ export component ControlCenter inherits Window {
     in-out property <string> page: "main";
     in property <length> panel-height: 600px;
     property <length> content-h: 560px;
-    callback close();
+    callback leave();
     property <string> wifi-pick;
     property <bool> wifi-pick-secure;
     background: transparent;
     default-font-family: Theme.font;
 
-    TouchArea { clicked => { root.close(); } }
+    TouchArea { clicked => { root.leave(); } }
     FocusScope {
         key-pressed(e) => {
-            if e.text == Key.Escape { if root.page != "main" { root.page = "main"; } else { root.close(); } return accept; }
+            if e.text == Key.Escape { if root.page != "main" { root.page = "main"; } else { root.leave(); } return accept; }
             reject
         }
     panel := Glass {
@@ -174,9 +176,9 @@ export component ControlCenter inherits Window {
 
         // main page
         if root.page == "main": Flickable {
-            viewport-height: main-col.preferred-height;
-            init => { root.content-h = self.viewport-height; }
-            changed viewport-height => { root.content-h = self.viewport-height; }
+            content-height: main-col.preferred-height;
+            init => { root.content-h = self.content-height; }
+            changed content-height => { root.content-h = self.content-height; }
             main-col := VerticalLayout {
                 padding: 16px;
                 spacing: 14px;
@@ -192,45 +194,38 @@ export component ControlCenter inherits Window {
                     IconButton { icon: Icons.settings; clicked => { ControlData.open("settings"); } }
                     IconButton { icon: Icons.power; tint: Theme.danger; clicked => { ControlData.open("power"); } }
                 }
-                GridLayout {
-                    spacing: 10px;
-                    Row {
-                        Tile {
-                            icon: ControlData.wifi-on ? Icons.wifi : Icons.wifi-off;
-                            title: "Wi-Fi";
-                            subtitle: ControlData.wifi-on ? (ControlData.wifi-name == "" ? "On" : ControlData.wifi-name) : "Off";
-                            on: ControlData.wifi-on;
-                            has-more: true;
-                            toggled => { ControlData.toggle("wifi"); }
-                            more => { root.page = "wifi"; ControlData.scan-wifi(); }
+                // only what this computer has
+                tiles := Rectangle {
+                    property <int> n: ControlData.tiles.length;
+                    height: ceil(self.n / 2) * 70px - 10px;
+                    for id[i] in ControlData.tiles: Tile {
+                        x: mod(i, 2) * (parent.width + 10px) / 2;
+                        y: floor(i / 2) * 70px;
+                        width: i == tiles.n - 1 && mod(i, 2) == 0 ? parent.width : (parent.width - 10px) / 2;
+                        icon: id == "wifi" ? (ControlData.wifi-on ? Icons.wifi : Icons.wifi-off) : id == "wired" ? (ControlData.wired ? Icons.ethernet : Icons.wifi-off)
+                            : id == "bluetooth" ? Icons.bluetooth : id == "dnd" ? (ControlData.dnd ? Icons.bell-off : Icons.bell) : id == "gamemode" ? Icons.gamepad
+                            : id == "nightlight" ? Icons.nightlight : id == "rice" ? Icons.sparkles : id == "overview" ? Icons.grid
+                            : ControlData.profile == "performance" ? Icons.bolt : ControlData.profile == "power-saver" ? Icons.leaf : Icons.balance;
+                        title: id == "wifi" ? "Wi-Fi" : id == "wired" ? "Network" : id == "bluetooth" ? "Bluetooth" : id == "dnd" ? "Do not disturb" : id == "gamemode" ? "Game Mode"
+                            : id == "nightlight" ? "Night light" : id == "rice" ? "Rice mode" : id == "overview" ? "Overview" : "Power";
+                        subtitle: id == "wifi" ? (!ControlData.wifi-on ? "Off" : ControlData.wifi-name == "" ? "On" : ControlData.wifi-name)
+                            : id == "wired" ? (ControlData.wired ? "Connected" : "Not connected")
+                            : id == "bluetooth" ? (!ControlData.bt-on ? "Off" : ControlData.bt-name == "" ? "On" : ControlData.bt-name)
+                            : id == "nightlight" ? (ControlData.night-light ? "Warm screen" : "Off") : id == "rice" ? (ControlData.rice ? "Showing off" : "Off") : id == "overview" ? "All workspaces"
+                            : id == "profile" ? (ControlData.profile == "performance" ? "Performance" : ControlData.profile == "power-saver" ? "Power saver" : "Balanced")
+                            : self.on ? "On" : "Off";
+                        on: id == "wifi" ? ControlData.wifi-on : id == "wired" ? ControlData.wired : id == "bluetooth" ? ControlData.bt-on : id == "dnd" ? ControlData.dnd : id == "gamemode" ? ControlData.game-mode
+                            : id == "nightlight" ? ControlData.night-light : id == "rice" ? ControlData.rice : id == "profile" && ControlData.profile == "performance";
+                        has-more: id == "wifi" || id == "bluetooth";
+                        toggled => {
+                            if id == "profile" { ControlData.cycle-profile(); }
+                            else if id == "overview" { ControlData.open("overview"); }
+                            else if id != "wired" { ControlData.toggle(id); }
                         }
-                        Tile {
-                            icon: Icons.bluetooth;
-                            title: "Bluetooth";
-                            subtitle: ControlData.bt-on ? (ControlData.bt-name == "" ? "On" : ControlData.bt-name) : "Off";
-                            on: ControlData.bt-on;
-                            has-more: true;
-                            toggled => { ControlData.toggle("bluetooth"); }
-                            more => { root.page = "bt"; ControlData.scan-bt(); }
+                        more => {
+                            if id == "wifi" { root.page = "wifi"; ControlData.scan-wifi(); }
+                            else { root.page = "bt"; ControlData.scan-bt(); }
                         }
-                    }
-                    Row {
-                        Tile { icon: ControlData.dnd ? Icons.bell-off : Icons.bell; title: "Do not disturb"; subtitle: ControlData.dnd ? "On" : "Off"; on: ControlData.dnd; toggled => { ControlData.toggle("dnd"); } }
-                        Tile { icon: Icons.gamepad; title: "Game Mode"; subtitle: ControlData.game-mode ? "On" : "Off"; on: ControlData.game-mode; toggled => { ControlData.toggle("gamemode"); } }
-                    }
-                    Row {
-                        Tile { icon: Icons.nightlight; title: "Night light"; subtitle: ControlData.night-light ? "Warm screen" : "Off"; on: ControlData.night-light; toggled => { ControlData.toggle("nightlight"); } }
-                        Tile {
-                            icon: ControlData.profile == "performance" ? Icons.bolt : ControlData.profile == "power-saver" ? Icons.leaf : Icons.balance;
-                            title: "Power";
-                            subtitle: ControlData.profile == "performance" ? "Performance" : ControlData.profile == "power-saver" ? "Power saver" : "Balanced";
-                            on: ControlData.profile == "performance";
-                            toggled => { ControlData.cycle-profile(); }
-                        }
-                    }
-                    Row {
-                        Tile { icon: Icons.sparkles; title: "Rice mode"; subtitle: ControlData.rice ? "Showing off" : "Off"; on: ControlData.rice; toggled => { ControlData.toggle("rice"); } }
-                        Tile { icon: Icons.grid; title: "Overview"; subtitle: "All workspaces"; on: false; toggled => { ControlData.open("overview"); } }
                     }
                 }
                 Section { text: "Sound and screen"; }
@@ -332,7 +327,7 @@ export component ControlCenter inherits Window {
                 }
             }
             Flickable {
-                viewport-height: ControlData.networks.length * 52px;
+                content-height: ControlData.networks.length * 52px;
                 for n[i] in ControlData.networks: Rectangle {
                     y: i * 52px;
                     height: 48px;
@@ -371,7 +366,7 @@ export component ControlCenter inherits Window {
             }
             if ControlData.bt-devices.length == 0: Label { text: ControlData.bt-on ? "No devices yet. Put yours in pairing mode." : "Bluetooth is off."; color: Theme.subtext; height: 40px; }
             Flickable {
-                viewport-height: ControlData.bt-devices.length * 52px;
+                content-height: ControlData.bt-devices.length * 52px;
                 for d[i] in ControlData.bt-devices: Rectangle {
                     y: i * 52px;
                     height: 48px;

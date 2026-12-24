@@ -4,6 +4,7 @@ version = "1.1.0"
 description = "Slint on Wayland layer-shell and session-lock surfaces, for the Flakes shell"
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-femtovg", "image-default-formats"] }

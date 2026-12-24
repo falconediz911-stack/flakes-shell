@@ -2,24 +2,39 @@
 
 slint::include_modules!();
 
-mod apps;
 mod clip;
-mod config;
 mod desk;
-mod digits;
-mod distro;
-mod fetch;
-mod hypr;
 mod ipc;
-mod logo;
 mod notify;
 mod shell;
 mod shot;
-mod sys;
-mod theme;
 mod tray;
 mod viz;
+
+// also part of Flakes Settings, which uses more of them
+#[allow(dead_code)]
+mod apps;
+#[allow(dead_code)]
+mod config;
+#[allow(dead_code)]
+mod digits;
+#[allow(dead_code)]
+mod distro;
+#[allow(dead_code)]
+mod doctor;
+#[allow(dead_code)]
+mod fetch;
+#[allow(dead_code)]
+mod hypr;
+#[allow(dead_code)]
+mod logo;
+#[allow(dead_code)]
+mod sys;
+#[allow(dead_code)]
+mod theme;
+#[allow(dead_code)]
 mod wall;
+#[allow(dead_code)]
 mod weather;
 
 const HELP: &str = "flakes: a shell for Hyprland
@@ -36,6 +51,7 @@ const HELP: &str = "flakes: a shell for Hyprland
   flakes preset list
   flakes preset export NAME FILE    share your rice as one file
   flakes preset import FILE
+  flakes doctor                     what works on this computer, what is missing
   flakes clip-store text|image      (used by wl-paste --watch)
 ";
 
@@ -52,6 +68,7 @@ fn main() {
         },
         Some("clip-store") => { clip::store(args.get(1).map(String::as_str).unwrap_or("text")); 0 }
         Some("preset") => preset(&args[1..]),
+        Some("doctor") => doctor::run(),
         Some("-V") | Some("--version") => { println!("flakes {}", env!("CARGO_PKG_VERSION")); 0 }
         _ => { print!("{HELP}"); if matches!(args[0].as_str(), "-h" | "--help" | "help") { 0 } else { 2 } }
     };

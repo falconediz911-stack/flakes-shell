@@ -4,6 +4,7 @@ version = "1.1.0"
 description = "Flakes lock screen: ext-session-lock, blurred snapshot, PAM password"
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 flakes-wayland = { path = "../wayland" }

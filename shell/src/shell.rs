@@ -7,7 +7,7 @@ use crate::{apps, clip, desk, fetch, hypr, ipc, logo, notify, shot, sys, tray, v
 use crate::{
     AppItem, Bar, BarData, BtDevice, Carousel, ClipItem, Clipboard, ControlCenter, ControlData, Desk, DeskData, Dock, DockData,
     DockItem, Launcher, MenuEntry, Net, Notif, NotifAction, NotifData, Osd, OvWindow, OvWorkspace, Overview, Popups, PowerMenu,
-    Shot, Theme, TrayItem, TrayMenu, WallItem, WidgetItem, WinRect, Workspace,
+    Shot, Theme, TrayItem, TrayMenu, WallItem, WallTab, WidgetItem, WinRect, Workspace,
 };
 use flakes_wayland::{self as fw, Anchor, KeyboardInteractivity, Layer, Spec};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -583,7 +583,7 @@ impl App {
         let mut used: HashSet<String> = HashSet::new();
         let class_of = |a: &apps::App, c: &hypr::Client| apps::for_class(&apps, &c.class).is_some_and(|x| x.id == a.id);
         for id in &cfg.dock.pinned {
-            let Some(a) = apps.iter().find(|a| &a.id == id || a.id.to_lowercase().ends_with(&format!(".{}", id.to_lowercase())) || a.id.eq_ignore_ascii_case(id)) else { continue };
+            let Some(a) = apps::by_id(&apps, id) else { continue };
             let wins: Vec<&hypr::Client> = clients.iter().filter(|c| c.mapped && class_of(a, c)).collect();
             for w in &wins { used.insert(w.class.clone()); }
             let focused = wins.iter().any(|w| Some(&w.class) == active_class.as_ref());
@@ -666,7 +666,7 @@ impl App {
         });
         d.on_activate(|i| if let Some(a) = app() { a.dock_activate(i as usize, false) });
         d.on_launch_new(|i| if let Some(a) = app() { a.dock_activate(i as usize, true) });
-        d.on_close(|i| if let Some(a) = app() {
+        d.on_close_window(|i| if let Some(a) = app() {
             let items = a.dock_items(None);
             if let Some((_, Some(class))) = items.get(i as usize) {
                 let c = a.clients.borrow().iter().filter(|c| &c.class == class).min_by_key(|c| c.focus_history_id).map(|c| c.address.clone());
@@ -691,7 +691,7 @@ impl App {
     }
 
     fn launch(&self, a: &apps::App) {
-        let term = self.cfg.borrow().apps.terminal.clone();
+        let term = sys::terminal(&self.cfg.borrow().apps.terminal);
         hypr::exec(&apps::command(a, &term));
         let id = a.id.clone();
         std::thread::spawn(move || apps::count_launch(&id));
@@ -928,7 +928,7 @@ impl App {
     }
 
     fn wire_control(self: &Rc<Self>) {
-        self.control.on_close(|| if let Some(a) = app() { a.close_control() });
+        self.control.on_leave(|| if let Some(a) = app() { a.close_control() });
         let d = self.control.global::<ControlData>();
         let info = sys::info();
         d.set_user(s(info.user.split_whitespace().next().unwrap_or(&info.user)));
@@ -1055,6 +1055,15 @@ impl App {
         c.set_bt_on(bt.on);
         c.set_bt_name(s(&bt.connected));
         c.set_profile(s(&profile));
+        c.set_wired(net.kind == "ethernet");
+        // without Wi-Fi: how the cable is
+        let mut tiles = vec![if net.has_wifi { "wifi" } else { "wired" }];
+        if bt.has { tiles.push("bluetooth"); }
+        tiles.extend(["dnd", "gamemode"]);
+        if sys::have("hyprsunset") { tiles.push("nightlight"); }
+        if !profile.is_empty() { tiles.push("profile"); }
+        tiles.extend(["rice", "overview"]);
+        if c.get_tiles().iter().map(|t| t.to_string()).ne(tiles.iter().map(|t| t.to_string())) { c.set_tiles(model(tiles.into_iter().map(s).collect())); }
         c.set_has_brightness(bright.is_some());
         if let Some(b) = bright { c.set_brightness(b); }
         c.set_uptime(s(format!("Up {}", sys::uptime())));
@@ -1299,12 +1308,13 @@ impl App {
     fn open_carousel(self: &Rc<Self>) {
         if self.carousel.get_open() { self.carousel.set_open(false); close_later(&self.carousel); return; }
         fw::set_output(self.carousel.window(), focused_output());
-        let cur = wall::current(&self.cfg.borrow());
-        let ours = config::data_dirs().iter().any(|d| std::path::Path::new(&cur).starts_with(d)) || cur.starts_with("/usr/share");
-        let tab = if cur.starts_with("live:") { 3 } else if ours { 0 }
-            else if ["mp4", "webm", "mkv", "mov", "gif"].iter().any(|e| cur.to_lowercase().ends_with(e)) { 2 } else if cur.is_empty() { 0 } else { 1 };
-        self.carousel.set_tab(tab);
-        self.load_tab(tab);
+        let tab = wall::tab_of(&wall::current(&self.cfg.borrow()));
+        let tabs = wall::tabs();
+        let at = tabs.iter().position(|t| t.0 == tab).unwrap_or(0);
+        let id = tabs[at].0;
+        self.carousel.set_tabs(model(tabs.into_iter().map(|(id, name)| WallTab { id, name: s(name) }).collect()));
+        self.carousel.set_tab(at as i32);
+        self.load_tab(id);
         self.preview_timer.start(TimerMode::Repeated, Duration::from_millis(125), || if let Some(a) = app() { a.tick_preview() });
         let _ = self.carousel.show();
         self.carousel.invoke_start();
@@ -1492,6 +1502,8 @@ impl App {
         self.tick_weather();
         self.fader.fade_to(theme::target(&new));
         if old.wallpaper.current != new.wallpaper.current && !new.wallpaper.current.is_empty() { wall::set(&new.wallpaper.current); }
+        // the wallpaper with the logo shows the new one
+        else if old.logo != new.logo && wall::current(&new) == "live:logo" { wall::set("live:logo"); }
     }
 
     fn config_mistake(self: &Rc<Self>, e: &str) {
@@ -1500,11 +1512,10 @@ impl App {
 
     fn apply_preset(self: &Rc<Self>, name: &str) {
         let Some(p) = config::find_preset(name) else { return };
-        {
-            let mut cfg = self.cfg.borrow_mut();
-            cfg.apply_preset(&p);
-            cfg.save();
-        }
+        // through the file: reload() compares it with how things are now
+        let mut cfg = self.cfg.borrow().clone();
+        cfg.apply_preset(&p);
+        cfg.save();
         self.reload();
         let cur = self.cfg.borrow().wallpaper.current.clone();
         if !cur.is_empty() { wall::set(&cur); }
@@ -1512,6 +1523,22 @@ impl App {
 }
 
 // ------------------------------------------------------------ commands
+
+/// The command for your browser. One that is not installed (Firefox, on a
+/// system that comes with another): the system's default, or the first there is.
+fn browser(wanted: &str) -> String {
+    if sys::runs(wanted) { return wanted.into(); }
+    let apps = apps::all();
+    let default = sys::out("xdg-settings", &["get", "default-web-browser"]).unwrap_or_default();
+    apps::by_id(&apps, default.trim().trim_end_matches(".desktop")).or_else(|| apps::first(&apps, config::BROWSERS)).map(|a| apps::command(a, "")).unwrap_or_else(|| sys::or_first(wanted, sys::BROWSERS))
+}
+
+/// The same for files. xdg-open knows the default, if there is one.
+fn files(wanted: &str) -> String {
+    let asks = wanted.starts_with("xdg-open");
+    if sys::runs(wanted) && (!asks || sys::out("xdg-mime", &["query", "default", "inode/directory"]).is_some_and(|d| !d.trim().is_empty())) { return wanted.into(); }
+    apps::first(&apps::all(), config::FILES).map(|a| apps::command(a, "")).unwrap_or_else(|| sys::or_first(if asks { "" } else { wanted }, sys::FILES))
+}
 
 /// One command from a keybind (`flakes msg ...`) or a button.
 pub fn command(cmd: &str) {
@@ -1535,14 +1562,14 @@ pub fn command(cmd: &str) {
             let apps = a.cfg.borrow().apps.clone();
             match first {
                 "terminal" => hypr::exec(&sys::terminal(&apps.terminal)),
-                "files" => hypr::exec(&apps.files),
-                _ => hypr::exec(&apps.browser),
+                "files" => bg(move || files(&apps.files), |_, cmd| hypr::exec(&cmd)),
+                _ => bg(move || browser(&apps.browser), |_, cmd| hypr::exec(&cmd)),
             }
         }
         "tasks" => {
             let term = sys::terminal(&a.cfg.borrow().apps.terminal);
-            let cmd = ["missioncenter", "plasma-systemmonitor", "gnome-system-monitor"].into_iter().find(|c| sys::have(c)).map(String::from)
-                .unwrap_or_else(|| format!("{term} -e btop"));
+            let cmd = ["missioncenter", "plasma-systemmonitor", "gnome-system-monitor", "resources", "mate-system-monitor", "xfce4-taskmanager"].into_iter().find(|c| sys::have(c)).map(String::from)
+                .unwrap_or_else(|| sys::in_terminal(&term, ["btop", "htop"].into_iter().find(|c| sys::have(c)).unwrap_or("top")));
             hypr::exec(&cmd);
         }
         "keys" => sys::spawn("flakes-settings", &["--page", "Keys"]),
@@ -1663,7 +1690,7 @@ pub fn run() -> Result<(), String> {
     // launcher, clipboard, power, overview, carousel, tray menu
     a.launcher.on_query(|q| if let Some(a) = app() { a.launcher_query(&q) });
     a.launcher.on_activate(|i| if let Some(a) = app() { a.launcher_activate(i as usize) });
-    a.launcher.on_close(|| if let Some(a) = app() { a.close_launcher() });
+    a.launcher.on_leave(|| if let Some(a) = app() { a.close_launcher() });
     a.clipboard.on_query(|q| if let Some(a) = app() { a.clip_query(&q) });
     a.clipboard.on_activate(|i| if let Some(a) = app() {
         if let Some(e) = a.clips.borrow().get(i as usize) { clip::copy(e); }
@@ -1675,23 +1702,23 @@ pub fn run() -> Result<(), String> {
         a.clip_query("");
     });
     a.clipboard.on_clear(|| if let Some(a) = app() { clip::clear(); a.clip_query(""); });
-    a.clipboard.on_close(|| if let Some(a) = app() { a.clipboard.set_open(false); close_later(&a.clipboard); });
+    a.clipboard.on_leave(|| if let Some(a) = app() { a.clipboard.set_open(false); close_later(&a.clipboard); });
     a.power.on_act(|w| if let Some(a) = app() { a.power_act(&w) });
-    a.power.on_close(|| if let Some(a) = app() { a.power.set_open(false); close_later(&a.power); });
+    a.power.on_leave(|| if let Some(a) = app() { a.power.set_open(false); close_later(&a.power); });
     a.overview.on_go(|id| if let Some(a) = app() { hypr::focus_workspace(id as i64); a.overview.set_open(false); close_later(&a.overview); });
     a.overview.on_focus_window(|addr| if let Some(a) = app() { hypr::focus_window(&addr); a.overview.set_open(false); close_later(&a.overview); });
-    a.overview.on_close(|| if let Some(a) = app() { a.overview.set_open(false); close_later(&a.overview); });
+    a.overview.on_leave(|| if let Some(a) = app() { a.overview.set_open(false); close_later(&a.overview); });
     a.carousel.on_tab_changed(|t| if let Some(a) = app() { a.load_tab(t) });
     a.carousel.on_index_changed(|i| if let Some(a) = app() { a.thumbs_around(i.max(0) as usize) });
     a.carousel.on_apply(|i| if let Some(a) = app() { a.apply_wallpaper(i.max(0) as usize) });
-    a.carousel.on_close(|| if let Some(a) = app() { a.carousel.set_open(false); close_later(&a.carousel); });
+    a.carousel.on_leave(|| if let Some(a) = app() { a.carousel.set_open(false); close_later(&a.carousel); });
     a.traymenu.on_picked(|id| if let Some(a) = app() {
         let it = a.tray_open.borrow().clone();
         if let Some(it) = it { std::thread::spawn(move || tray::menu_click(&it, id)); }
         a.traymenu.set_open(false);
         close_later(&a.traymenu);
     });
-    a.traymenu.on_close(|| if let Some(a) = app() { a.traymenu.set_open(false); close_later(&a.traymenu); });
+    a.traymenu.on_leave(|| if let Some(a) = app() { a.traymenu.set_open(false); close_later(&a.traymenu); });
 
     // notifications and tray (the Flakes session has no other daemon)
     notify::serve(|ev| ui(move |a| match ev {

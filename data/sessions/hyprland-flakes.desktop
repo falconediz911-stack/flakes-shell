@@ -4,4 +4,4 @@ Comment=Hyprland with the Flakes shell
 Exec=flakes-session
 Type=Application
 DesktopNames=Hyprland
-Keywords=tiling;wayland;compositor;flakes;nanoos;
+Keywords=tiling;wayland;compositor;flakes;

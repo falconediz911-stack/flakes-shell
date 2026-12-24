@@ -1,6 +1,6 @@
 //! Installed apps (.desktop files), their icons, search and launching.
 
-use crate::config::{cache_dir, home};
+use crate::config::{app_dirs, cache_dir, home};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -15,18 +15,6 @@ pub struct App {
     pub terminal: bool,
     pub keywords: String,
     pub wm_class: String,
-}
-
-fn data_dirs() -> Vec<PathBuf> {
-    let mut v = vec![std::env::var("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|_| home().join(".local/share"))];
-    let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
-    v.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
-    for extra in ["/var/lib/flatpak/exports/share", "/usr/share"] {
-        let p = PathBuf::from(extra);
-        if !v.contains(&p) { v.push(p); }
-    }
-    v.push(home().join(".local/share/flatpak/exports/share"));
-    v
 }
 
 fn parse(path: &Path, id: &str) -> Option<App> {
@@ -53,6 +41,9 @@ fn parse(path: &Path, id: &str) -> Option<App> {
             "Type" => kind_app = v == "Application",
             "NoDisplay" | "Hidden" => hidden |= v == "true",
             "OnlyShowIn" => hidden |= !v.split(';').any(|d| d.eq_ignore_ascii_case("Hyprland") || d.is_empty()),
+            "NotShowIn" => hidden |= v.split(';').any(|d| d.eq_ignore_ascii_case("Hyprland")),
+            // left behind by something that is not installed (any more)
+            "TryExec" => hidden |= !if v.starts_with('/') { Path::new(v).exists() } else { v.is_empty() || crate::sys::have(v) },
             _ => {}
         }
     }
@@ -61,7 +52,7 @@ fn parse(path: &Path, id: &str) -> Option<App> {
 
 pub fn all() -> Vec<App> {
     let mut seen: HashMap<String, App> = HashMap::new();
-    for d in data_dirs() {
+    for d in app_dirs() {
         let dir = d.join("applications");
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
@@ -81,7 +72,7 @@ pub fn all() -> Vec<App> {
 pub fn command(a: &App, terminal: &str) -> String {
     let cmd: Vec<&str> = a.exec.split_whitespace().filter(|w| !(w.len() == 2 && w.starts_with('%'))).collect();
     let cmd = cmd.join(" ");
-    if a.terminal { format!("{terminal} -e {cmd}") } else { cmd }
+    if a.terminal { crate::sys::in_terminal(terminal, &cmd) } else { cmd }
 }
 
 // ------------------------------------------------------------ usage counts
@@ -126,6 +117,15 @@ fn subsequence(hay: &str, needle: &str) -> bool {
     needle.chars().all(|c| it.any(|h| h == c))
 }
 
+/// The app with this ID: "org.kde.dolphin", or short, "dolphin".
+pub fn by_id<'a>(apps: &'a [App], id: &str) -> Option<&'a App> {
+    let short = format!(".{}", id.to_lowercase());
+    apps.iter().find(|a| a.id == id).or_else(|| apps.iter().find(|a| a.id.eq_ignore_ascii_case(id) || a.id.to_lowercase().ends_with(&short)))
+}
+
+/// The first of these that is installed.
+pub fn first<'a>(apps: &'a [App], ids: &[&str]) -> Option<&'a App> { ids.iter().find_map(|id| apps.iter().find(|a| a.id == *id)) }
+
 /// The app for a window class (Hyprland's `class`).
 pub fn for_class<'a>(apps: &'a [App], class: &str) -> Option<&'a App> {
     if class.is_empty() { return None; }
@@ -157,7 +157,16 @@ fn icon_theme() -> String {
     if let Ok(t) = std::fs::read_to_string(home().join(".config/gtk-3.0/settings.ini")) {
         for l in t.lines() { if let Some(v) = l.strip_prefix("gtk-icon-theme-name=") { return v.trim().into(); } }
     }
-    "breeze-dark".into()
+    // GNOME's setting, where a distribution puts its own (Yaru, Mint-Y ...)
+    let asked = crate::sys::out("gsettings", &["get", "org.gnome.desktop.interface", "icon-theme"]).unwrap_or_default();
+    let asked = asked.trim().trim_matches('\'');
+    if asked.is_empty() || asked.contains('/') { "breeze-dark".into() } else { asked.into() }
+}
+
+/// The themes this one builds on (Inherits= in its index.theme).
+fn inherits(theme: &str, roots: &[PathBuf]) -> Vec<String> {
+    roots.iter().find_map(|r| std::fs::read_to_string(r.join(theme).join("index.theme")).ok()).unwrap_or_default().lines()
+        .find_map(|l| l.strip_prefix("Inherits=")).map(|v| v.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty() && !t.contains('/')).collect()).unwrap_or_default()
 }
 
 fn size_rank(path: &Path) -> i32 {
@@ -172,24 +181,29 @@ fn size_rank(path: &Path) -> i32 {
 
 impl Icons {
     pub fn new() -> Self {
-        let t = icon_theme();
-        let mut themes = vec![t.clone()];
-        for f in ["breeze-dark", "breeze", "Papirus-Dark", "Adwaita", "hicolor"] {
+        let mut roots: Vec<PathBuf> = vec![home().join(".local/share/icons"), home().join(".icons")];
+        roots.extend(app_dirs().iter().map(|d| d.join("icons")));
+        // yours, what it builds on, then the usual ones
+        let mut themes = vec![icon_theme()];
+        let mut i = 0;
+        while i < themes.len() && themes.len() < 12 {
+            for t in inherits(&themes[i], &roots) { if t != "hicolor" && !themes.contains(&t) { themes.push(t); } }
+            i += 1;
+        }
+        for f in ["breeze-dark", "breeze", "Papirus-Dark", "Papirus", "Adwaita", "hicolor"] {
             if !themes.iter().any(|x| x == f) { themes.push(f.into()); }
         }
         let mut me = Icons { themes, index: HashMap::new(), cache: HashMap::new() };
-        me.build_index();
+        me.build_index(&roots);
         me
     }
 
-    fn build_index(&mut self) {
-        let mut roots: Vec<PathBuf> = vec![home().join(".local/share/icons"), home().join(".icons")];
-        for d in data_dirs() { roots.push(d.join("icons")); }
+    fn build_index(&mut self, roots: &[PathBuf]) {
         // Themes in order: the best size within a theme, and later themes
         // only fill the names earlier ones lack.
         for theme in self.themes.clone() {
             let mut here: HashMap<String, PathBuf> = HashMap::new();
-            for r in &roots {
+            for r in roots {
                 let dir = r.join(&theme);
                 if !dir.is_dir() { continue; }
                 walk(&dir, &mut |p| {
@@ -201,7 +215,7 @@ impl Icons {
             }
             for (k, v) in here { self.index.entry(k).or_insert(v); }
         }
-        let mut pixmaps: Vec<PathBuf> = data_dirs().iter().map(|d| d.join("pixmaps")).collect();
+        let mut pixmaps: Vec<PathBuf> = app_dirs().iter().map(|d| d.join("pixmaps")).collect();
         pixmaps.dedup();
         for px in pixmaps {
             if let Ok(rd) = std::fs::read_dir(px) {
@@ -255,6 +269,9 @@ mod tests {
         assert_eq!(r[1].name, "File Roller");
         assert_eq!(search(&apps, "dlp", &c)[0].name, "Dolphin");
         assert_eq!(for_class(&apps, "dolphin").unwrap().id, "org.kde.dolphin");
+        assert_eq!(by_id(&apps, "Dolphin").unwrap().id, "org.kde.dolphin");
+        assert_eq!(first(&apps, crate::config::BROWSERS).unwrap().id, "firefox");
+        assert!(by_id(&apps, "olphin").is_none() && first(&apps, crate::config::TERMINALS).is_none());
     }
     #[test]
     fn exec_codes() {
@@ -263,5 +280,6 @@ mod tests {
         assert_eq!(command(&a, "kitty"), "kate --new");
         a.terminal = true;
         assert_eq!(command(&a, "kitty"), "kitty -e kate --new");
+        assert_eq!(command(&a, "/usr/bin/gnome-terminal"), "/usr/bin/gnome-terminal -- kate --new");
     }
 }

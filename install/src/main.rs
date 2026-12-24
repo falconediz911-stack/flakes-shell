@@ -103,6 +103,12 @@ fn look() -> Found {
     }
 }
 
+/// The preset to start with: the logo and colours of this distribution.
+fn first_preset(d: &distro::Distro) -> usize {
+    let wanted = if d.id == "nanoos" { "Frost" } else { "Home" };
+    config::all_presets().iter().position(|p| p.name == wanted).unwrap_or(0)
+}
+
 // ------------------------------------------------------------ choices and steps
 
 struct Opts {
@@ -458,7 +464,7 @@ impl App {
 fn new_app() -> App {
     let found = look();
     let nix = config::nixos();
-    let opts = Opts { use_mine: found.hypr_lua, copy_monolith: found.monolith, hide_plain: !nix, login_theme: !nix, monolith_entry: found.monolith && !nix, preset: 0 };
+    let opts = Opts { use_mine: found.hypr_lua, copy_monolith: found.monolith, hide_plain: !nix, login_theme: !nix, monolith_entry: found.monolith && !nix, preset: first_preset(&found.distro) };
     App { screen: Screen::Welcome, found, opts, cursor: 0, plan: vec![], results: vec![], current: 0, started: Instant::now(), quit: false }
 }
 
@@ -533,7 +539,7 @@ fn interactive() -> std::io::Result<()> {
 
 fn setup_user() -> std::io::Result<()> {
     let f = look();
-    let o = Opts { use_mine: f.hypr_lua, copy_monolith: f.monolith, hide_plain: false, login_theme: false, monolith_entry: false, preset: 0 };
+    let o = Opts { use_mine: f.hypr_lua, copy_monolith: f.monolith, hide_plain: false, login_theme: false, monolith_entry: false, preset: first_preset(&f.distro) };
     for s in steps(&o, &f).into_iter().filter(|s| !s.root()) {
         if matches!(s, Step::Config) && config::config_path().exists() { continue; }
         match run_step(&s, &o) { Ok(n) => println!("✔ {} {n}", s.title()), Err(e) => eprintln!("✖ {}: {e}", s.title()) }
@@ -621,6 +627,11 @@ mod tests {
         let o = super::flakes_from_mine(t);
         assert!(o.contains("require(\"flakes/init\")") && !o.contains("monolith/init") && o.contains("hyprland-gui"));
         assert!(super::flakes_from_mine("hl.config({})\n").ends_with("require(\"flakes/init\")\n"));
+    }
+    #[test]
+    fn every_distribution_starts_with_its_own_look() {
+        let name = |os: &str| super::config::all_presets()[super::first_preset(&super::distro::parse(os))].name.clone();
+        assert_eq!((name("ID=cachyos\nID_LIKE=arch").as_str(), name("ID=nanoos").as_str()), ("Home", "Frost"));
     }
     #[test]
     fn hyprland_versions() {

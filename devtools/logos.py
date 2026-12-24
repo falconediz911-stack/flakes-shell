@@ -5,7 +5,7 @@
 
 The drawings are from font-logos (https://github.com/lukas-w/font-logos,
 public domain); each logo is a trademark of its project. One line per logo:
-ID|NAME|CODE POINT IN NERD FONTS|VIEW BOX|SVG PATH
+ID|NAME|CODE POINT IN NERD FONTS|COLOURS|VIEW BOX|SVG PATH
 """
 import sys
 from pathlib import Path
@@ -73,6 +73,18 @@ LOGOS = {
     "linux": (0xF31A, "Tux"),
 }
 
+# The projects' own colours, one or two, where they have clear ones.
+COLORS = {
+    "arch": "1793d1", "cachyos": "00ccaa/01ccff", "endeavouros": "7f7fff/ff7f7f", "manjaro": "35bf5c", "garuda": "8839ef/d3209b",
+    "artix": "10a0cc", "arcolinux": "6790eb", "crystal": "a900ff",
+    "debian": "d70a53", "ubuntu": "e95420/9b3a86", "linuxmint": "86be43", "pop": "48b9c7/faa41a", "elementary": "64baff", "zorin": "15a6f0",
+    "neon": "20a6a4", "kali": "367bf0", "parrot": "15e0ed", "raspbian": "c51a4a", "deepin": "007cff", "tails": "56347c",
+    "fedora": "51a2da/3c6eb4", "rhel": "ee0000", "centos": "932279/efa724", "rocky": "10b981", "qubes": "3874d8",
+    "opensuse": "73ba25/35b9ab", "opensuse-tumbleweed": "73ba25/35b9ab", "opensuse-leap": "73ba25/35b9ab", "mageia": "2397d4",
+    "nixos": "7ebae4/5277c3", "guix": "ffb300", "gentoo": "9a8fd6", "void": "478061", "alpine": "0d597f", "postmarketos": "009900",
+    "solus": "5294e2", "freebsd": "ab2b28", "linux": "fcc624",
+}
+
 
 def main() -> None:
     font = TTFont(sys.argv[1])
@@ -89,7 +101,7 @@ def main() -> None:
         # square, so every logo is as big as the others
         side = max(x1 - x0, y1 - y0)
         box = (x0 - (side - (x1 - x0)) / 2, y0 - (side - (y1 - y0)) / 2, side, side)
-        lines.append(f"{ident}|{name}|{code:x}|{' '.join(f'{v:.1f}' for v in box)}|{path.getCommands()}")
+        lines.append(f"{ident}|{name}|{code:x}|{COLORS.get(ident, '')}|{' '.join(f'{v:.1f}' for v in box)}|{path.getCommands()}")
     out = Path(__file__).resolve().parent.parent / "shell/src/logos.txt"
     out.write_text("\n".join(lines) + "\n")
     print(f"{len(lines)} logos, {out.stat().st_size // 1024} KB: {out}")

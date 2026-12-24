@@ -36,6 +36,18 @@ pub fn data_dirs() -> Vec<PathBuf> {
     v
 }
 
+/// Where .desktop files and icons are: yours, the system's, Flatpak's, Snap's.
+pub fn app_dirs() -> Vec<PathBuf> {
+    let mut v = vec![std::env::var("XDG_DATA_HOME").ok().filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join(".local/share"))];
+    let sys = std::env::var("XDG_DATA_DIRS").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    v.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
+    v.extend(["/var/lib/flatpak/exports/share", "/usr/share", "/var/lib/snapd/desktop"].map(PathBuf::from));
+    v.push(home().join(".local/share/flatpak/exports/share"));
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|p| seen.insert(p.clone()));
+    v
+}
+
 /// NixOS: the system part (login entry, lock screen password check) comes
 /// from its module, not from flakes-install.
 pub fn nixos() -> bool { std::path::Path::new("/etc/NIXOS").exists() }
@@ -167,12 +179,34 @@ pub struct DockCfg {
 }
 impl Default for DockCfg {
     fn default() -> Self {
-        DockCfg {
-            mode: "autohide".into(),
-            icon_size: 50,
-            pinned: ["firefox", "org.kde.dolphin", "kitty", "steam", "code", "nanoos-control-center"].map(String::from).to_vec(),
-        }
+        // looked up once: a preset makes many of these
+        static PINS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+        let pinned = PINS.get_or_init(|| {
+            let dirs: Vec<PathBuf> = app_dirs().iter().map(|d| d.join("applications")).collect();
+            first_pins(|id| dirs.iter().any(|d| d.join(format!("{id}.desktop")).exists()))
+        }).clone();
+        DockCfg { mode: "autohide".into(), icon_size: 50, pinned }
     }
+}
+
+// The apps of each kind, by the names of their .desktop files (every
+// distribution, Flatpak and Snap has its own), the usual ones first.
+pub const BROWSERS: &[&str] = &["firefox", "firefox-esr", "firefox_firefox", "org.mozilla.firefox", "zen", "zen-browser", "app.zen_browser.zen", "librewolf",
+    "io.gitlab.librewolf-community", "brave-browser", "brave", "com.brave.Browser", "google-chrome", "com.google.Chrome", "chromium", "chromium-browser", "chromium_chromium",
+    "org.chromium.Chromium", "vivaldi-stable", "com.vivaldi.Vivaldi", "microsoft-edge", "opera", "helium", "org.gnome.Epiphany", "org.kde.falkon"];
+pub const FILES: &[&str] = &["org.kde.dolphin", "org.gnome.Nautilus", "thunar", "nemo", "pcmanfm-qt", "pcmanfm", "com.system76.CosmicFiles", "io.elementary.files", "caja-browser"];
+pub const TERMINALS: &[&str] = &["kitty", "com.mitchellh.ghostty", "foot", "Alacritty", "org.wezfurlong.wezterm", "org.kde.konsole", "org.gnome.Ptyxis", "org.gnome.Console",
+    "org.gnome.Terminal", "com.system76.CosmicTerm", "xfce4-terminal"];
+const STORES: &[&str] = &["steam", "com.valvesoftware.Steam", "steam_steam"];
+const EDITORS: &[&str] = &["code", "visual-studio-code", "code-oss", "codium", "vscodium", "com.visualstudio.code", "code_code", "dev.zed.Zed", "org.kde.kate", "org.gnome.TextEditor"];
+const CONTROL: &[&str] = &["org.nanoos.ControlCenter", "flakes-settings"];
+
+/// The dock you start with: one app of each kind, the first that is there. A
+/// kind with none keeps the usual one, which shows up when you install it.
+fn first_pins(there: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut v: Vec<String> = [BROWSERS, FILES, TERMINALS, STORES, EDITORS].iter().map(|kind| kind.iter().find(|id| there(id)).unwrap_or(&kind[0]).to_string()).collect();
+    v.push(CONTROL.iter().find(|id| there(id)).unwrap_or(&"flakes-settings").to_string());
+    v
 }
 
 /// One widget on the desktop.
@@ -476,7 +510,16 @@ pub fn builtin_presets() -> Vec<Preset> {
         wallpaper: "live:glacier".into(),
         ..Default::default()
     };
-    vec![frost, midnight, minimal, aurora, sunset, island, glacier]
+    let home = Preset {
+        name: "Home".into(),
+        description: "The logo and the colours of your distribution".into(),
+        look: Look { glass: 0.64, radius: 18.0, ..Default::default() },
+        // the middle is the logo's
+        widgets: WidgetsCfg::only(&[("clock", &|_| {}), ("card", &|_| {}), ("media", &|_| {})]),
+        wallpaper: "live:logo".into(),
+        ..Default::default()
+    };
+    vec![frost, home, midnight, minimal, aurora, sunset, island, glacier]
 }
 
 pub fn user_presets() -> Vec<Preset> {
@@ -555,6 +598,16 @@ mod tests {
         assert_eq!(c.preset, "Midnight");
         assert_eq!(c.dock.pinned, vec!["x".to_string()]);
         assert_eq!(c.wallpaper.current, "live:aurora");
+    }
+    #[test]
+    fn a_dock_for_every_distribution() {
+        // Debian with GNOME, Ubuntu's snaps, and nothing installed yet
+        let has = |list: &'static [&'static str]| move |id: &str| list.contains(&id);
+        assert_eq!(first_pins(has(&["firefox-esr", "org.gnome.Nautilus", "org.gnome.Terminal", "flakes-settings"])),
+            ["firefox-esr", "org.gnome.Nautilus", "org.gnome.Terminal", "steam", "code", "flakes-settings"]);
+        assert_eq!(first_pins(has(&["firefox_firefox", "kitty", "code_code"]))[..3], ["firefox_firefox", "org.kde.dolphin", "kitty"]);
+        let none = first_pins(|_| false);
+        assert_eq!((none[0].as_str(), none[5].as_str()), ("firefox", "flakes-settings"));
     }
     #[test]
     fn data_dirs_in_order() {

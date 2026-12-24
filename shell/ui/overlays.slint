@@ -18,7 +18,7 @@ export component Launcher inherits Window {
     in-out property <int> selected: 0;
     callback query(string);
     callback activate(int);
-    callback close();
+    callback leave();
     public function start() {
         search.text = "";
         root.selected = 0;
@@ -28,11 +28,11 @@ export component Launcher inherits Window {
     background: transparent;
     default-font-family: Theme.font;
 
-    Backdrop { open: root.open; dismiss => { root.close(); } }
+    Backdrop { open: root.open; dismiss => { root.leave(); } }
 
     FocusScope {
         key-pressed(e) => {
-            if e.text == Key.Escape { root.close(); return accept; }
+            if e.text == Key.Escape { root.leave(); return accept; }
             if e.text == Key.DownArrow || (e.text == Key.Tab && !e.modifiers.shift) { root.selected = min(root.results.length - 1, root.selected + 1); return accept; }
             if e.text == Key.UpArrow || e.text == Key.Backtab { root.selected = max(0, root.selected - 1); return accept; }
             reject
@@ -57,9 +57,9 @@ export component Launcher inherits Window {
                     accepted => { root.activate(root.selected); }
                 }
                 list := Flickable {
-                    viewport-height: root.results.length * 58px;
-                    viewport-y: min(0, max(-(self.viewport-height - self.height), -(root.selected * 58px) + self.height / 2 - 29px));
-                    animate viewport-y { duration: Theme.fast; }
+                    content-height: root.results.length * 58px;
+                    content-y: min(0, max(-(self.content-height - self.height), -(root.selected * 58px) + self.height / 2 - 29px));
+                    animate content-y { duration: Theme.fast; }
                     for app[i] in root.results: Rectangle {
                         y: i * 58px;
                         height: 54px;
@@ -96,7 +96,7 @@ export component Clipboard inherits Window {
     callback activate(int);
     callback remove(int);
     callback clear();
-    callback close();
+    callback leave();
     public function start() {
         search.text = "";
         root.selected = 0;
@@ -106,11 +106,11 @@ export component Clipboard inherits Window {
     background: transparent;
     default-font-family: Theme.font;
 
-    Backdrop { open: root.open; dismiss => { root.close(); } }
+    Backdrop { open: root.open; dismiss => { root.leave(); } }
 
     FocusScope {
         key-pressed(e) => {
-            if e.text == Key.Escape { root.close(); return accept; }
+            if e.text == Key.Escape { root.leave(); return accept; }
             if e.text == Key.DownArrow { root.selected = min(root.items.length - 1, root.selected + 1); return accept; }
             if e.text == Key.UpArrow { root.selected = max(0, root.selected - 1); return accept; }
             if e.text == Key.Delete { root.remove(root.selected); return accept; }
@@ -139,9 +139,9 @@ export component Clipboard inherits Window {
                 }
                 if root.items.length == 0: Label { text: "Nothing copied yet."; color: Theme.subtext; horizontal-alignment: center; height: 80px; }
                 Flickable {
-                    viewport-height: root.items.length * 74px;
-                    viewport-y: min(0, max(-(self.viewport-height - self.height), -(root.selected * 74px) + self.height / 2 - 37px));
-                    animate viewport-y { duration: Theme.fast; }
+                    content-height: root.items.length * 74px;
+                    content-y: min(0, max(-(self.content-height - self.height), -(root.selected * 74px) + self.height / 2 - 37px));
+                    animate content-y { duration: Theme.fast; }
                     for c[i] in root.items: Rectangle {
                         y: i * 74px;
                         height: 68px;
@@ -174,7 +174,7 @@ export component PowerMenu inherits Window {
     in-out property <bool> open: false;
     in-out property <int> selected: 0;
     callback act(string);
-    callback close();
+    callback leave();
     public function start() { root.selected = 0; root.open = true; fs.focus(); }
     property <[{ id: string, label: string, icon: image, tint: color }]> actions: [
         { id: "lock", label: "Lock", icon: Icons.lock, tint: Theme.accent },
@@ -189,11 +189,11 @@ export component PowerMenu inherits Window {
     Rectangle {
         background: #04070d.with-alpha(root.open ? 0.6 : 0);
         animate background { duration: Theme.med; }
-        TouchArea { clicked => { root.close(); } }
+        TouchArea { clicked => { root.leave(); } }
     }
     fs := FocusScope {
         key-pressed(e) => {
-            if e.text == Key.Escape { root.close(); return accept; }
+            if e.text == Key.Escape { root.leave(); return accept; }
             if e.text == Key.RightArrow || e.text == Key.Tab { root.selected = mod(root.selected + 1, 5); return accept; }
             if e.text == Key.LeftArrow || e.text == Key.Backtab { root.selected = mod(root.selected + 4, 5); return accept; }
             if e.text == Key.Return || e.text == " " { root.act(root.actions[root.selected].id); return accept; }
@@ -289,12 +289,12 @@ export component TrayMenu inherits Window {
     in property <length> px;
     in property <length> py;
     callback picked(int);
-    callback close();
+    callback leave();
     public function start() { root.open = true; fs.focus(); }
     background: transparent;
     default-font-family: Theme.font;
-    TouchArea { clicked => { root.close(); } }
-    fs := FocusScope { key-pressed(e) => { if e.text == Key.Escape { root.close(); return accept; } reject } }
+    TouchArea { clicked => { root.leave(); } }
+    fs := FocusScope { key-pressed(e) => { if e.text == Key.Escape { root.leave(); return accept; } reject } }
     Glass {
         width: 280px;
         height: min(root.height - 20px, menu-col.preferred-height);

@@ -5,6 +5,7 @@ members = ["wayland", "shell", "wall", "lock", "settings", "install", "devtools"
 [workspace.package]
 edition = "2021"
 license = "GPL-3.0-or-later"
+repository = "https://github.com/falconediz911-stack/flakes-shell"
 
 [profile.release]
 lto = "thin"

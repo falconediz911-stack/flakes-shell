@@ -108,6 +108,7 @@ rustPlatform.buildRustPackage {
     mkdir -p $out/share/flakes
     cp -r data/hypr data/live data/wallpapers $out/share/flakes/
     install -Dm644 -t $out/share/applications data/applications/*.desktop
+    install -Dm644 -t $out/share/icons/hicolor/scalable/apps data/icons/flakes.svg
     install -Dm644 data/sessions/hyprland-flakes.desktop $out/share/wayland-sessions/hyprland-flakes.desktop
     substituteInPlace $out/share/wayland-sessions/hyprland-flakes.desktop \
       --replace-fail "Exec=flakes-session" "Exec=$out/bin/flakes-session"

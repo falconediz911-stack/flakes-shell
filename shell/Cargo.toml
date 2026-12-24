@@ -4,6 +4,7 @@ version = "1.1.0"
 description = "Flakes: a shell for Hyprland (bar, dock, launcher, notifications, control center, overview, widgets, wallpapers, screenshots)"
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 flakes-wayland = { path = "../wayland" }
