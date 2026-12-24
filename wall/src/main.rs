@@ -633,6 +633,8 @@ fn main() {
         let Some(sig) = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok() else { return };
         let rt = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
         if let Ok(s) = UnixStream::connect(PathBuf::from(rt).join("hypr").join(sig).join(".socket2.sock")) {
+            // windows may be there already
+            let _ = slint::invoke_from_event_loop(|| update_paused(pause_covered_setting()));
             for line in BufReader::new(s).lines().map_while(Result::ok) {
                 let e = line.split(">>").next().unwrap_or("");
                 if ["workspace", "workspacev2", "openwindow", "closewindow", "movewindow", "fullscreen", "focusedmon", "changefloatingmode", "windowtitle"].contains(&e) {
