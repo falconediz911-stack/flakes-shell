@@ -54,7 +54,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install, build and check
-        run: docker run --rm -v "$PWD:/src:ro" "${{ matrix.image }}" sh /src/.github/on-distro.sh
+        # some give Hyprland the right to run before others: allow that
+        run: docker run --rm --cap-add SYS_NICE -v "$PWD:/src:ro" "${{ matrix.image }}" sh /src/.github/on-distro.sh
 
   nixos:
     name: NixOS (a virtual machine)
