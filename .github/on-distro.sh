@@ -19,7 +19,7 @@ elif have zypper; then zypper --non-interactive --gpg-auto-import-keys install s
 elif have xbps-install; then xbps-install -Syu xbps && xbps-install -Syu && { xbps-install -y sudo shadow util-linux || :; }
 elif have apk; then apk add sudo shadow linux-pam util-linux-login
 fi
-id tester >/dev/null 2>&1 || useradd -m tester 2>/dev/null || adduser -D tester
+id tester >/dev/null 2>&1 || useradd -m -s /bin/sh tester 2>/dev/null || adduser -D -s /bin/sh tester
 [ -e /etc/shadow ] || pwconv # some images leave it out
 password=$(od -An -N9 -tx1 /dev/urandom | tr -d ' \n')
 echo "tester:$password" | chpasswd
