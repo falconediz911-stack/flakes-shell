@@ -70,16 +70,17 @@ with a backup. Run `./install.sh` again to update.
 | openSUSE Tumbleweed, Mageia Cauldron | in the repositories | `install.sh` |
 | Fedora, Nobara | from [COPR](https://copr.fedorainfracloud.org/coprs/lionheartp/Hyprland/), as Hyprland's wiki recommends | `install.sh` |
 | NixOS 26.05 and unstable | in nixpkgs | [a module](#nixos) |
-| Solus | in the repositories | `install.sh` tells you which |
-| Gentoo | in [hyproverlay](https://codeberg.org/hyproverlay/hyproverlay) | `install.sh` tells you which |
 | Void Linux | not in the repositories | `install.sh`, without Hyprland |
 | Alpine edge | still too old there | `install.sh`, without Hyprland |
+| Solus | in the repositories | `install.sh` tells you which |
+| Gentoo | in [hyproverlay](https://codeberg.org/hyproverlay/hyproverlay) | `install.sh` tells you which |
+| Fedora Atomic, Bazzite, openSUSE MicroOS | as above | `install.sh` tells you which to layer |
 
 Flakes needs **Hyprland 0.55 or newer**, the first with the Lua config, and
 builds with Rust 1.95 or newer (`install.sh` gets it with rustup where the
 distribution's is older). It does not need systemd. Every push is
-[installed and checked](.github/on-distro.sh) on thirteen distributions, and
-in a NixOS virtual machine.
+[installed and checked](.github/on-distro.sh) on thirteen of these, and in a
+NixOS virtual machine; the last three rows are not tested yet.
 
 Something is missing or does not work? `flakes doctor` tells what Flakes finds
 on this computer, what is missing, and the command that installs it. So does
