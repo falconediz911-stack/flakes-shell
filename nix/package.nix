@@ -66,7 +66,7 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = "flakes-shell";
-  version = "1.1.0";
+  version = (lib.importTOML ../Cargo.toml).workspace.package.version;
 
   src = lib.fileset.toSource {
     root = ../.;

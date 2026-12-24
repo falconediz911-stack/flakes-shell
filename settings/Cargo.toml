@@ -1,13 +1,13 @@
 [package]
 name = "flakes-settings"
-version = "1.1.0"
+version.workspace = true
 description = "Flakes Settings: looks, colours, bar, dock, windows, wallpapers, widgets, keys and rice sharing, with live previews"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "image-default-formats"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"

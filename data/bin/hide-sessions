@@ -1,7 +1,7 @@
 #!/bin/sh
-# Hides (or with --undo shows again) the plain Hyprland login entries, so the
-# login screen lists "Hyprland (Flakes)" and "Hyprland (Monolith)". Run by a
-# pacman hook after Hyprland updates, only when /etc/flakes/hide-hyprland is set.
+# Hides (or with --undo shows again) the plain Hyprland login entries, so that
+# the login screen only lists the one of Flakes. Run by a pacman hook after
+# Hyprland updates, only when /etc/flakes/hide-hyprland is there.
 undo=0; [ "$1" = "--undo" ] && undo=1
 [ $undo = 1 ] || [ -e /etc/flakes/hide-hyprland ] || exit 0
 for f in /usr/share/wayland-sessions/hyprland.desktop /usr/share/wayland-sessions/hyprland-uwsm.desktop; do

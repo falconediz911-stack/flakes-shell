@@ -387,15 +387,48 @@ pub fn info() -> Info {
         .find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_string()).unwrap_or_else(|| "Linux".into());
     let kernel = out("uname", &["-r"]).unwrap_or_default().trim().to_string();
     let cpu = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default().lines()
-        .find_map(|l| l.strip_prefix("model name")).and_then(|l| l.split_once(':')).map(|(_, v)| v.trim().replace("(R)", "").replace("(TM)", "").replace(" with Radeon Graphics", "").replace("-Core Processor", "-Core"))
-        .unwrap_or_default();
-    let gpu = out("nvidia-smi", &["--query-gpu=name", "--format=csv,noheader"]).map(|s| s.lines().next().unwrap_or("").trim().to_string())
-        .filter(|s| !s.is_empty())
-        .or_else(|| out("lspci", &[]).and_then(|s| s.lines().find(|l| l.contains("VGA") || l.contains("3D") || l.contains("Display controller")).map(|l| l.splitn(2, ": ").nth(1).unwrap_or(l).to_string())))
-        .unwrap_or_default();
+        .find_map(|l| l.strip_prefix("model name")).and_then(|l| l.split_once(':')).map(|(_, v)| processor(v))
+        // ARM boards say what they are: "Raspberry Pi 5 Model B Rev 1.0"
+        .or_else(|| std::fs::read_to_string("/proc/device-tree/model").ok().map(|s| s.trim_end_matches('\0').to_string())).unwrap_or_default();
+    let gpu = out("fastfetch", &["-c", "none", "-s", "gpu", "--format", "json"]).and_then(|s| fetched(&s))
+        .or_else(|| out("lspci", &[]).and_then(|s| {
+            let cards: Vec<&str> = s.lines().filter(|l| l.contains("VGA") || l.contains("3D") || l.contains("Display controller")).collect();
+            cards.iter().find(|l| l.contains("NVIDIA")).or(cards.first()).map(|l| card(l))
+        }))
+        // without either: at least whose it is
+        .or_else(|| std::fs::read_dir("/sys/class/drm").ok()?.flatten().find_map(|e| match std::fs::read_to_string(e.path().join("device/vendor")).ok()?.trim() {
+            "0x10de" => Some("NVIDIA graphics".into()), "0x1002" => Some("AMD graphics".into()), "0x8086" => Some("Intel graphics".into()), _ => None
+        })).unwrap_or_default();
     let user = std::env::var("USER").unwrap_or_default();
     let full = out("getent", &["passwd", &user]).and_then(|s| s.split(':').nth(4).map(|g| g.split(',').next().unwrap_or("").to_string())).filter(|s| !s.is_empty());
     Info { os, kernel, cpu, gpu, user: full.unwrap_or(user) }
+}
+
+/// "13th Gen Intel(R) Core(TM) i7-13700K CPU @ 3.40GHz" without the noise.
+fn processor(name: &str) -> String {
+    let n = name.replace("(R)", "").replace("(TM)", "").replace("(tm)", "").replace("-Core Processor", "-Core");
+    let n = [" with Radeon", " w/ Radeon", " CPU @", " @ "].iter().fold(n.as_str(), |n, end| n.split(end).next().unwrap_or(n)).to_string();
+    n.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// fastfetch knows the cards by the names in the shops; with two, the big one.
+fn fetched(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let cards = v[0]["result"].as_array()?;
+    let c = cards.iter().find(|c| c["type"] == "Discrete").or(cards.first())?;
+    let (vendor, name) = (c["vendor"].as_str().unwrap_or(""), c["name"].as_str()?);
+    if name.is_empty() { None } else if name.starts_with(vendor) { Some(name.into()) } else { Some(format!("{vendor} {name}")) }
+}
+
+/// A card from lspci: "... Advanced Micro Devices, Inc. [AMD/ATI] Navi 33
+/// [Radeon RX 7600/7600 XT] (rev cf)" is an "AMD Radeon RX 7600".
+fn card(line: &str) -> String {
+    let t = line.split_once(": ").map_or(line, |x| x.1).split(" (rev").next().unwrap_or("").trim();
+    let vendor = [("NVIDIA", "NVIDIA"), ("Advanced Micro Devices", "AMD"), ("Intel", "Intel")].iter().find(|v| t.contains(v.0)).map(|v| v.1);
+    match (vendor, t.rfind('[')) {
+        (Some(v), Some(i)) if t.ends_with(']') => format!("{v} {}", t[i + 1..t.len() - 1].split(['/', ',']).next().unwrap_or("").trim()),
+        _ => t.replace(" Corporation", ""),
+    }
 }
 
 pub fn uptime() -> String {
@@ -505,6 +538,20 @@ mod tests {
         assert!(runs("sh -c true") && !runs("") && !runs("/nowhere/at-all") && !runs("no-such-program-1"));
         assert_eq!(or_first("no-such-program-1 --x", &["no-such-program-2", "sh"]), "sh");
         assert_eq!(or_first("no-such-program-1 --x", &[]), "no-such-program-1 --x");
+    }
+    #[test]
+    fn names_of_the_hardware() {
+        assert_eq!(processor(" 13th Gen Intel(R) Core(TM) i7-13700K"), "13th Gen Intel Core i7-13700K");
+        assert_eq!(processor("Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz"), "Intel Core i7-8700K");
+        assert_eq!(processor("AMD Ryzen 7 7840U w/ Radeon  780M Graphics"), "AMD Ryzen 7 7840U");
+        assert_eq!(processor("AMD Ryzen 9 9950X3D 16-Core Processor"), "AMD Ryzen 9 9950X3D 16-Core");
+        assert_eq!(card("03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 33 [Radeon RX 7600/7600 XT/7600M XT] (rev cf)"), "AMD Radeon RX 7600");
+        assert_eq!(card("00:02.0 VGA compatible controller: Intel Corporation Raptor Lake-S GT1 [UHD Graphics 770] (rev 04)"), "Intel UHD Graphics 770");
+        assert_eq!(card("01:00.0 VGA compatible controller: NVIDIA Corporation GB203 [GeForce RTX 5070 Ti] (rev a1)"), "NVIDIA GeForce RTX 5070 Ti");
+        assert_eq!(card("00:01.0 VGA compatible controller: Red Hat, Inc. Virtio 1.0 GPU (rev 01)"), "Red Hat, Inc. Virtio 1.0 GPU");
+        let two = r#"[{"type":"GPU","result":[{"name":"Radeon 610M","type":"Integrated","vendor":"AMD"},{"name":"GeForce RTX 5070 Ti","type":"Discrete","vendor":"NVIDIA"}]}]"#;
+        assert_eq!(fetched(two).as_deref(), Some("NVIDIA GeForce RTX 5070 Ti"));
+        assert_eq!(fetched(r#"[{"type":"GPU","result":[]}]"#).or(fetched("oops")), None);
     }
     #[test]
     fn volumes() {

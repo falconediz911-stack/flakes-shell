@@ -9,6 +9,7 @@
 //!                                screen password check (asks for root)
 //!   flakes-install --uninstall   takes the Flakes setup away again
 
+mod carry;
 #[path = "../../shell/src/config.rs"]
 #[allow(dead_code)]
 mod config;
@@ -41,7 +42,9 @@ const FLAKE: &[&str] = &[
 ];
 
 fn home() -> PathBuf { config::home() }
-fn hypr() -> PathBuf { home().join(".config/hypr") }
+/// ~/.config, or $XDG_CONFIG_HOME
+fn dotconfig() -> PathBuf { config::config_dir().parent().map(Path::to_path_buf).unwrap_or_else(home) }
+fn hypr() -> PathBuf { dotconfig().join("hypr") }
 
 /// Where Flakes keeps its files: the package, or the source tree when testing.
 fn data() -> PathBuf {
@@ -77,7 +80,9 @@ struct Found {
 }
 
 fn look() -> Found {
-    let hyprland = out("Hyprland", &["--version"]).and_then(|s| s.lines().next().map(|l| l.split(" built").next().unwrap_or(l).to_string()));
+    // some versions do not even say it without XDG_RUNTIME_DIR
+    let rt = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    let hyprland = out("env", &[&format!("XDG_RUNTIME_DIR={rt}"), "Hyprland", "--version"]).and_then(|s| s.lines().next().map(|l| l.split(" built").next().unwrap_or(l).to_string()));
     let (mut pictures, mut videos) = (0, 0);
     let dir = home().join("Pictures/Wallpapers");
     fn walk(d: &Path, depth: u32, p: &mut usize, v: &mut usize) {
@@ -95,7 +100,7 @@ fn look() -> Found {
         distro: distro::this(),
         hyprland,
         flakes: have("flakes") && have("flakes-wall"),
-        monolith: home().join(".config/hypr/monolith/init.lua").exists() || home().join(".local/share/monolith").exists(),
+        monolith: hypr().join("monolith/init.lua").exists() || home().join(".local/share/monolith").exists(),
         hypr_lua: hypr().join("hyprland.lua").exists(),
         pictures,
         videos,
@@ -121,7 +126,7 @@ struct Opts {
 }
 
 #[derive(Clone)]
-enum Step { Backup, InitLua, CopyMonolith, FlakesLua, Config, System, HidePlain, LoginTheme, MonolithEntry }
+enum Step { Backup, InitLua, CopyMonolith, Carry, FlakesLua, Config, System, HidePlain, LoginTheme, MonolithEntry }
 
 impl Step {
     fn title(&self) -> &'static str {
@@ -129,8 +134,9 @@ impl Step {
             Step::Backup => "Back up ~/.config/hypr",
             Step::InitLua => "Flakes keybinds and autostart",
             Step::CopyMonolith => "Your monitors, keyboard and cursor",
+            Step::Carry => "Your keyboard and monitors",
             Step::FlakesLua => "The Flakes Hyprland config",
-            Step::Config => "Your preset",
+            Step::Config => "Your look",
             Step::System => "Login entry and the lock screen's password check",
             Step::HidePlain => "Hide the plain Hyprland login entries",
             Step::LoginTheme => "NanoOS login screen",
@@ -143,6 +149,8 @@ impl Step {
 fn steps(o: &Opts, f: &Found) -> Vec<Step> {
     let mut v = vec![Step::Backup, Step::InitLua];
     if o.copy_monolith && f.monolith { v.push(Step::CopyMonolith); }
+    // a hyprland.lua of yours has them
+    else if !(o.use_mine && f.hypr_lua) { v.push(Step::Carry); }
     v.extend([Step::FlakesLua, Step::Config]);
     // without a package, flakes-install puts the system files in place itself
     if needs_system() { v.push(Step::System); }
@@ -205,10 +213,28 @@ fn sudo(script: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err(format!("{with} failed")) }
 }
 
-/// hyprland.lua with Monolith's line swapped for Flakes'.
-fn flakes_from_mine(text: &str) -> String {
-    let mut outl = vec!["-- The Flakes session: your hyprland.lua, with Flakes instead of Monolith.".to_string(),
+/// What Flakes does itself: another bar, notification service or wallpaper
+/// program from your config would run next to it.
+const OTHERS: &[&str] = &["waybar", "hyprpanel", "ags", "quickshell", "qs", "eww", "nwg-panel", "nwg-dock-hyprland", "ironbar", "ashell", "caelestia",
+    "swaync", "mako", "dunst", "fnott", "hyprpaper", "swww", "swww-daemon", "awww", "awww-daemon", "swaybg", "wpaperd", "mpvpaper"];
+
+/// The one of them that this line starts, if that is all the line does.
+fn starts_another(line: &str) -> Option<&str> {
+    let t = line.trim().trim_end_matches(';');
+    let alone = t.starts_with("hl.exec_cmd(") && t.ends_with(')') || t.starts_with("hl.on(") && t.contains("hyprland.start") && t.ends_with("end)");
+    if !alone || t.matches("exec_cmd(").count() != 1 { return None; }
+    let cmd = t.split("exec_cmd(").nth(1)?.split(['"', '\'']).nth(1)?;
+    // "uwsm app -- waybar", "/usr/bin/waybar -c ..."
+    let bin = cmd.split_whitespace().find(|w| !["uwsm", "app", "uwsm-app", "--", "exec"].contains(w))?.rsplit('/').next()?;
+    OTHERS.iter().any(|o| *o == bin).then_some(bin)
+}
+
+/// Your hyprland.lua with Flakes instead of another shell, and what it no
+/// longer starts.
+fn flakes_from_mine(text: &str) -> (String, Vec<String>) {
+    let mut outl = vec!["-- The Flakes session: your hyprland.lua, with Flakes.".to_string(),
                         "-- Written by flakes-install (run it again to refresh it from hyprland.lua).".to_string()];
+    let mut left_out: Vec<String> = vec![];
     let mut placed = false;
     for l in text.lines() {
         let t = l.trim();
@@ -216,10 +242,15 @@ fn flakes_from_mine(text: &str) -> String {
             if !placed { outl.push("require(\"flakes/init\")".into()); placed = true; }
             continue;
         }
+        if let Some(o) = starts_another(l) {
+            if !left_out.iter().any(|x| x == o) { left_out.push(o.into()); }
+            outl.push(format!("{}-- Flakes does this: {t}", &l[..l.len() - l.trim_start().len()]));
+            continue;
+        }
         outl.push(l.to_string());
     }
     if !placed { outl.push("require(\"flakes/init\")".into()); }
-    outl.join("\n") + "\n"
+    (outl.join("\n") + "\n", left_out)
 }
 
 /// Writes `text` as a normal file of yours. (Copying a file from the Nix
@@ -235,10 +266,10 @@ fn run_step(s: &Step, o: &Opts) -> Result<String, String> {
         Step::Backup => {
             let src = hypr();
             if !src.exists() { return Ok("nothing to back up".into()); }
-            let mut dst = home().join(".config/hypr.before-flakes");
+            let mut dst = dotconfig().join("hypr.before-flakes");
             if dst.exists() {
                 let stamp = out("date", &["+%Y%m%d-%H%M%S"]).unwrap_or_default();
-                dst = home().join(format!(".config/hypr.before-flakes-{}", stamp.trim()));
+                dst = dotconfig().join(format!("hypr.before-flakes-{}", stamp.trim()));
             }
             let ok = Command::new("cp").arg("-a").arg(&src).arg(&dst).status().is_ok_and(|s| s.success());
             if ok { Ok(format!("{}", dst.display())) } else { Err("could not copy".into()) }
@@ -266,11 +297,23 @@ fn run_step(s: &Step, o: &Opts) -> Result<String, String> {
             }
             Ok(format!("{n} files"))
         }
+        Step::Carry => {
+            let mut said = vec![];
+            let mut write = |name: &str, text: Option<String>, what: String| if let Some(t) = text {
+                let file = hypr().join("flakes").join(name);
+                // yours by now
+                if !file.exists() && put(&file, &t).is_ok() { said.push(what); }
+            };
+            let k = carry::keyboard(&home(), &dotconfig());
+            write("input.lua", k.as_ref().map(carry::keyboard_lua), k.map(|k| k.layout).unwrap_or_default());
+            write("monitors.lua", carry::monitors(&home(), &dotconfig()), "monitors".into());
+            Ok(if said.is_empty() { "as they are".into() } else { said.join(", ") })
+        }
         Step::FlakesLua => {
-            let text = if o.use_mine { std::fs::read_to_string(hypr().join("hyprland.lua")).ok().map(|t| flakes_from_mine(&t)) } else { None };
-            let text = match text { Some(t) => t, None => std::fs::read_to_string(d.join("hypr/base.lua")).map_err(|e| e.to_string())? };
+            let mine = if o.use_mine { std::fs::read_to_string(hypr().join("hyprland.lua")).ok().map(|t| flakes_from_mine(&t)) } else { None };
+            let (text, left_out) = match mine { Some(m) => m, None => (std::fs::read_to_string(d.join("hypr/base.lua")).map_err(|e| e.to_string())?, vec![]) };
             put(&hypr().join("flakes.lua"), &text)?;
-            Ok("~/.config/hypr/flakes.lua".into())
+            Ok(if left_out.is_empty() { "~/.config/hypr/flakes.lua".into() } else { format!("your hyprland.lua, without {}", left_out.join(", ")) })
         }
         Step::Config => {
             let presets = config::all_presets();
@@ -351,32 +394,38 @@ fn keys(f: &mut Frame, area: Rect, text: &str) {
     f.render_widget(Paragraph::new(Line::from(Span::styled(text.to_string(), Style::default().fg(DIM)))).alignment(Alignment::Center), area);
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Opt { Preset, Mine, CopyMonolith, HidePlain, LoginTheme, MonolithEntry }
+
 impl App {
-    fn options(&self) -> Vec<(String, bool, bool)> {
-        // (label, on, available)
+    /// What there is to choose on this computer: which, label, on.
+    fn options(&self) -> Vec<(Opt, String, bool)> {
         let f = &self.found;
         let presets = config::all_presets();
-        let pname = presets.get(self.opts.preset).map(|p| format!("{}: {}", p.name, p.description)).unwrap_or_default();
-        vec![
-            ("Use my Hyprland settings (hyprland.lua, without Monolith's line)".into(), self.opts.use_mine, f.hypr_lua),
-            ("Copy my monitors, keyboard and cursor from Monolith".into(), self.opts.copy_monolith, f.monolith),
-            // a pacman hook keeps them hidden; elsewhere an update would bring them back
-            ("Hide the plain \"Hyprland\" login entries".into(), self.opts.hide_plain && pacman(), pacman()),
-            ("NanoOS login screen theme".into(), self.opts.login_theme && f.distro.id == "nanoos", f.distro.id == "nanoos"),
-            ("Keep a \"Hyprland (Monolith)\" login entry".into(), self.opts.monolith_entry, f.monolith && !config::nixos()),
-            (format!("Preset  ◀ {pname} ▶"), true, true),
-        ]
+        let pname = presets.get(self.opts.preset).map(|p| format!("{}: {}", p.name, p.description)).unwrap_or_else(|| "Keep mine as it is".into());
+        let mut v = vec![(Opt::Preset, format!("Preset  ◀ {pname} ▶"), true)];
+        if f.hypr_lua { v.push((Opt::Mine, "Use my Hyprland settings (hyprland.lua)".into(), self.opts.use_mine)); }
+        if f.monolith { v.push((Opt::CopyMonolith, "Copy my monitors, keyboard and cursor from Monolith".into(), self.opts.copy_monolith)); }
+        // a pacman hook keeps them hidden; elsewhere an update would bring them back
+        if pacman() { v.push((Opt::HidePlain, "Hide the plain \"Hyprland\" entries on the login screen".into(), self.opts.hide_plain)); }
+        if f.distro.id == "nanoos" { v.push((Opt::LoginTheme, "NanoOS login screen theme".into(), self.opts.login_theme)); }
+        if f.monolith && !config::nixos() { v.push((Opt::MonolithEntry, "Keep a \"Hyprland (Monolith)\" login entry".into(), self.opts.monolith_entry)); }
+        v
     }
 
-    fn toggle(&mut self, i: usize, dir: i32) {
-        let n = config::all_presets().len().max(1);
-        match i {
-            0 => self.opts.use_mine = !self.opts.use_mine,
-            1 => self.opts.copy_monolith = !self.opts.copy_monolith,
-            2 => self.opts.hide_plain = !self.opts.hide_plain,
-            3 => self.opts.login_theme = !self.opts.login_theme,
-            4 => self.opts.monolith_entry = !self.opts.monolith_entry,
-            _ => self.opts.preset = (self.opts.preset as i32 + if dir == 0 { 1 } else { dir }).rem_euclid(n as i32) as usize,
+    fn toggle(&mut self, dir: i32) {
+        // one more, after the last: yours
+        let n = config::all_presets().len() + config::config_path().exists() as usize;
+        let what = self.options().get(self.cursor).map(|x| x.0);
+        let o = &mut self.opts;
+        match what {
+            Some(Opt::Preset) => o.preset = (o.preset as i32 + if dir == 0 { 1 } else { dir }).rem_euclid(n as i32) as usize,
+            Some(Opt::Mine) => o.use_mine = !o.use_mine,
+            Some(Opt::CopyMonolith) => o.copy_monolith = !o.copy_monolith,
+            Some(Opt::HidePlain) => o.hide_plain = !o.hide_plain,
+            Some(Opt::LoginTheme) => o.login_theme = !o.login_theme,
+            Some(Opt::MonolithEntry) => o.monolith_entry = !o.monolith_entry,
+            None => {}
         }
     }
 
@@ -395,9 +444,9 @@ impl App {
                     check(new_enough(fd.hyprland.as_deref()), fd.hyprland.clone().unwrap_or_else(|| "Hyprland".into()),
                         if new_enough(fd.hyprland.as_deref()) { "" } else if fd.hyprland.is_some() { "Flakes needs 0.55 or newer: see the README for this system" } else { "install Hyprland 0.55 or newer first" }),
                     check(fd.flakes, "Flakes is installed".into(), if fd.flakes { "flakes, flakes-wall, flakes-lock" } else if config::nixos() { "programs.flakes.enable = true;" } else { "run ./install.sh" }),
-                    check(true, if fd.monolith { "Monolith found".into() } else { "No other shell found".into() }, if fd.monolith { "it stays, with its own login entry" } else { "" }),
-                    check(true, format!("Your wallpapers: {} pictures, {} videos", fd.pictures, fd.videos), "they show up next to the ones of Flakes"),
+                    check(true, format!("Your wallpapers: {} pictures, {} videos", fd.pictures, fd.videos), if fd.pictures + fd.videos > 0 { "next to the ones of Flakes" } else { "put some in ~/Pictures/Wallpapers" }),
                 ];
+                if fd.monolith { lines.push(check(true, "Monolith".into(), "it stays, with its own login entry")); }
                 if fd.configured { lines.push(check(true, "Flakes is already set up".into(), "running this again refreshes it")); }
                 if config::nixos() {
                     // what the module makes
@@ -409,11 +458,11 @@ impl App {
                 keys(f, foot, "Enter  next      u  uninstall      q  quit");
             }
             Screen::Options => {
-                let lines: Vec<Line> = self.options().into_iter().enumerate().map(|(i, (label, on, avail))| {
+                let lines: Vec<Line> = self.options().into_iter().enumerate().map(|(i, (what, label, on))| {
                     let sel = i == self.cursor;
-                    let mark = if i == 5 { "  ❄ ".to_string() } else if !avail { "  ─ ".to_string() } else if on { "  ◉ ".to_string() } else { "  ○ ".to_string() };
-                    let style = if !avail { Style::default().fg(Color::DarkGray) } else if sel { Style::default().fg(Color::White).add_modifier(Modifier::BOLD) } else { Style::default() };
-                    Line::from(vec![Span::styled(if sel { "▌" } else { " " }, Style::default().fg(ICE)), Span::styled(mark, Style::default().fg(if on && avail { ICE } else { DIM })), Span::styled(label, style)])
+                    let mark = if what == Opt::Preset { "  ❄ " } else if on { "  ◉ " } else { "  ○ " };
+                    let style = if sel { Style::default().fg(Color::White).add_modifier(Modifier::BOLD) } else { Style::default() };
+                    Line::from(vec![Span::styled(if sel { "▌" } else { " " }, Style::default().fg(ICE)), Span::styled(mark, Style::default().fg(if on { ICE } else { DIM })), Span::styled(label, style)])
                 }).collect();
                 let mut all = vec![Line::from("")];
                 for l in lines { all.push(l); all.push(Line::from("")); }
@@ -426,7 +475,7 @@ impl App {
                 for s in &plan {
                     lines.push(Line::from(vec![Span::styled("    • ", Style::default().fg(ICE)), Span::raw(s.title()), Span::styled(if s.root() { "  (asks for your password)" } else { "" }, Style::default().fg(DIM))]));
                 }
-                lines.extend([Line::from(""), Line::from(Span::styled("  Monolith, hyprland.lua and your wallpapers are not changed.", Style::default().fg(DIM)))]);
+                lines.extend([Line::from(""), Line::from(Span::styled("  Your own Hyprland config and your wallpapers are not changed.", Style::default().fg(DIM)))]);
                 f.render_widget(Paragraph::new(lines).block(panel("Ready")), body);
                 keys(f, foot, "Enter  set it up      Esc  back");
             }
@@ -464,7 +513,8 @@ impl App {
 fn new_app() -> App {
     let found = look();
     let nix = config::nixos();
-    let opts = Opts { use_mine: found.hypr_lua, copy_monolith: found.monolith, hide_plain: !nix, login_theme: !nix, monolith_entry: found.monolith && !nix, preset: first_preset(&found.distro) };
+    let opts = Opts { use_mine: found.hypr_lua, copy_monolith: found.monolith, hide_plain: found.distro.id == "nanoos", login_theme: !nix, monolith_entry: found.monolith && !nix,
+        preset: if config::config_path().exists() { config::all_presets().len() } else { first_preset(&found.distro) } };
     App { screen: Screen::Welcome, found, opts, cursor: 0, plan: vec![], results: vec![], current: 0, started: Instant::now(), quit: false }
 }
 
@@ -516,10 +566,10 @@ fn interactive() -> std::io::Result<()> {
             (Screen::Welcome, KeyCode::Enter) => app.screen = Screen::Options,
             (Screen::Welcome, KeyCode::Char('u')) => { ratatui::restore(); return uninstall(); }
             (Screen::Options, KeyCode::Up) => app.cursor = app.cursor.saturating_sub(1),
-            (Screen::Options, KeyCode::Down) => app.cursor = (app.cursor + 1).min(5),
-            (Screen::Options, KeyCode::Char(' ')) => { let c = app.cursor; app.toggle(c, 0); }
-            (Screen::Options, KeyCode::Left) if app.cursor == 5 => app.toggle(5, -1),
-            (Screen::Options, KeyCode::Right) if app.cursor == 5 => app.toggle(5, 1),
+            (Screen::Options, KeyCode::Down) => app.cursor = (app.cursor + 1).min(app.options().len() - 1),
+            (Screen::Options, KeyCode::Char(' ')) => app.toggle(0),
+            (Screen::Options, KeyCode::Left) if app.cursor == 0 => app.toggle(-1),
+            (Screen::Options, KeyCode::Right) if app.cursor == 0 => app.toggle(1),
             (Screen::Options, KeyCode::Enter) => app.screen = Screen::Summary,
             (Screen::Options, KeyCode::Esc) => app.screen = Screen::Welcome,
             (Screen::Summary, KeyCode::Esc) => app.screen = Screen::Options,
@@ -624,9 +674,18 @@ mod tests {
     #[test]
     fn swaps_monolith_for_flakes() {
         let t = "hl.config({})\nrequire(\"hyprland-gui\")\nrequire(\"monolith/init\")\n";
-        let o = super::flakes_from_mine(t);
+        let (o, left_out) = super::flakes_from_mine(t);
         assert!(o.contains("require(\"flakes/init\")") && !o.contains("monolith/init") && o.contains("hyprland-gui"));
-        assert!(super::flakes_from_mine("hl.config({})\n").ends_with("require(\"flakes/init\")\n"));
+        assert!(left_out.is_empty());
+        assert!(super::flakes_from_mine("hl.config({})\n").0.ends_with("require(\"flakes/init\")\n"));
+    }
+    #[test]
+    fn no_second_bar() {
+        let t = "hl.on(\"hyprland.start\", function()\n  hl.exec_cmd(\"waybar -c ~/bar.json\")\n  hl.exec_cmd('uwsm app -- /usr/bin/mako')\n  hl.exec_cmd(\"steam -silent\")\nend)\nhl.on(\"hyprland.start\", function() hl.exec_cmd(\"hyprpaper\") end)\nhl.bind(\"SUPER + B\", hl.dsp.exec_cmd(\"waybar\"))\n";
+        let (o, left_out) = super::flakes_from_mine(t);
+        assert_eq!(left_out, ["waybar", "mako", "hyprpaper"]);
+        assert!(o.contains("\n  -- Flakes does this: hl.exec_cmd(\"waybar -c ~/bar.json\")\n") && o.contains("\n  hl.exec_cmd(\"steam -silent\")\nend)\n"));
+        assert!(o.contains("\n-- Flakes does this: hl.on(") && o.contains("\nhl.bind(\"SUPER + B\""));
     }
     #[test]
     fn every_distribution_starts_with_its_own_look() {

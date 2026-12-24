@@ -363,6 +363,15 @@ component Ring inherits Rectangle {
     T { y: 76px; height: 18px; text: root.label; horizontal-alignment: center; vertical-alignment: center; color: root.ink.with-alpha(0.65); font-size: 11px; width: 76px; }
 }
 
+component Fact inherits HorizontalLayout {
+    in property <WidgetItem> w;
+    in property <string> name;
+    in property <string> value;
+    spacing: 10px;
+    T { text: root.name; color: w.tint2; width: 78px; font-weight: 600; font-size: 13px; }
+    T { text: root.value; font-size: 13px; color: w.tint; overflow: elide; }
+}
+
 component Card inherits VerticalLayout {
     in property <WidgetItem> w;
     alignment: start;
@@ -380,20 +389,18 @@ component Card inherits VerticalLayout {
     if w.style == "full": VerticalLayout {
         width: 344px;
         spacing: 6px;
-        for row in [
-            { k: "Uptime", v: DeskData.uptime }, { k: "Packages", v: DeskData.packages }, { k: "CPU", v: DeskData.cpu-name },
-            { k: "GPU", v: DeskData.gpu-name }, { k: "Memory", v: DeskData.memory },
-        ]: HorizontalLayout {
-            spacing: 10px;
-            T { text: row.k; color: w.tint2; width: 78px; font-weight: 600; font-size: 13px; }
-            T { text: row.v; font-size: 13px; color: w.tint; overflow: elide; }
-        }
+        // what this computer does not tell is left out
+        Fact { w: root.w; name: "Uptime"; value: DeskData.uptime; }
+        if DeskData.packages != "": Fact { w: root.w; name: "Packages"; value: DeskData.packages; }
+        if DeskData.cpu-name != "": Fact { w: root.w; name: "CPU"; value: DeskData.cpu-name; }
+        if DeskData.gpu-name != "": Fact { w: root.w; name: "GPU"; value: DeskData.gpu-name; }
+        Fact { w: root.w; name: "Memory"; value: DeskData.memory; }
     }
     if w.style == "full": Rectangle { height: 6px; }
     HorizontalLayout {
         width: w.style == "full" ? 344px : 280px;
         alignment: space-around;
-        Ring { value: DeskData.cpu; label: "CPU " + DeskData.cpu-temp + "°"; stroke: w.tint2; ink: w.tint; }
+        Ring { value: DeskData.cpu; label: DeskData.cpu-temp > 0 ? "CPU " + DeskData.cpu-temp + "°" : "CPU"; stroke: w.tint2; ink: w.tint; }
         Ring { value: DeskData.ram; label: "Memory"; stroke: Theme.accent2; ink: w.tint; }
         Ring { value: DeskData.gpu; label: "GPU"; stroke: Theme.good; ink: w.tint; }
     }

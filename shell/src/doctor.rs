@@ -91,7 +91,12 @@ fn new_enough(v: &str) -> bool {
 /// The Hyprland that is running, else the installed one.
 pub fn hyprland() -> Option<String> {
     crate::hypr::json::<serde_json::Value>("version").and_then(|v| version(v["version"].as_str().or(v["tag"].as_str())?))
-        .or_else(|| version(&out("Hyprland", &["--version"])?))
+        .or_else(|| {
+            // some versions do not even say it without this
+            let rt = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+            let o = std::process::Command::new("Hyprland").arg("--version").env("XDG_RUNTIME_DIR", rt).output().ok()?;
+            version(&String::from_utf8_lossy(&o.stdout))
+        })
 }
 
 /// The basics (Hyprland, login entry, lock screen, fonts), then the tools.

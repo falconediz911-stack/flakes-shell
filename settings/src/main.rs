@@ -433,7 +433,8 @@ impl App {
                 shown.iter().find(|x| x.0 == c.fastfetch.preset).map(|x| x.1.clone()).unwrap_or_default()
             } else {
                 let own = if fetch::ours() { fetch::backup() } else { fetch::path() };
-                let file = if own.is_file() { own } else { let f = dir.join("none.jsonc"); let _ = std::fs::write(&f, "{}"); f };
+                // without one: fastfetch as it comes
+                let file = if own.is_file() { own } else { PathBuf::from("none") };
                 run_fetch(&file, &name)
             };
             let _ = slint::invoke_from_event_loop(move || {

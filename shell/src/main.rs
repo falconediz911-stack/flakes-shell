@@ -57,6 +57,8 @@ const HELP: &str = "flakes: a shell for Hyprland
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // `flakes doctor | head` ends quietly
+    if !args.is_empty() { unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL); } }
     let code = match args.first().map(String::as_str) {
         None => match shell::run() {
             Ok(()) => 0,

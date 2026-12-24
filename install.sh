@@ -193,14 +193,15 @@ add() { # shellcheck disable=SC2086
     if [ $yes = 1 ]; then $root $get $auto "$@"; else $root $get "$@"; fi
 }
 
-hyprland_version() { Hyprland --version 2>/dev/null | sed -n 's/^Hyprland v\{0,1\}\([0-9][0-9.]*\).*/\1/p' | head -n 1; }
+# (some versions do not even say it without XDG_RUNTIME_DIR)
+hyprland_version() { XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp} Hyprland --version 2>/dev/null | sed -n 's/^Hyprland v\{0,1\}\([0-9][0-9.]*\).*/\1/p' | head -n 1; }
 hyprland_help() {
     case "$(os ID)" in
         debian) echo "Debian 14 has it. On Debian 13, with backports: sudo apt install -t trixie-backports hyprland" ;;
         ubuntu) echo "Ubuntu has it since 26.10." ;;
         fedora|nobara) echo "Hyprland's wiki recommends this repository: sudo dnf copr enable lionheartp/Hyprland && sudo dnf install hyprland" ;;
         gentoo) echo "It is in the hyproverlay repository: sudo eselect repository enable hyproverlay && sudo emaint sync -r hyproverlay && sudo emerge gui-wm/hyprland" ;;
-        *) echo "How to get it: https://wiki.hypr.land/Getting-Started/Installation/" ;;
+        *) echo "How to get it: https://wiki.hypr.land/getting-started/installation/" ;;
     esac
 }
 

@@ -1,4 +1,5 @@
--- Hyprland for the Flakes session (NanoOS defaults; yours to change).
+-- Hyprland for the Flakes session. Written by flakes-install; yours to change
+-- (your keys go in flakes/my-keys.lua, monitors in flakes/monitors.lua).
 hl.config({
   general = { gaps_in = 4, gaps_out = 10, border_size = 2, layout = "dwindle" },
   decoration = {
@@ -15,6 +16,14 @@ hl.animation({ leaf = "windows", enabled = true, speed = 4, bezier = "flakes", s
 hl.animation({ leaf = "workspaces", enabled = true, speed = 5, bezier = "flakes", style = "slide" })
 hl.animation({ leaf = "fade", enabled = true, speed = 4, bezier = "flakes" })
 hl.env("XCURSOR_SIZE", "24")
-hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
+-- Qt apps look as you set them in qt6ct, if you have it
+for _, bin in ipairs({ "/usr/bin/qt6ct", "/run/current-system/sw/bin/qt6ct" }) do
+  local f = io.open(bin)
+  if f then
+    f:close()
+    hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
+    break
+  end
+end
 pcall(require, "user")
 require("flakes/init")

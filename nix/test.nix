@@ -11,6 +11,7 @@ self:
     imports = [ self.nixosModules.default ];
 
     programs.flakes.enable = true;
+    services.xserver.xkb.layout = "de";
 
     users.users.alice = {
       isNormalUser = true;
@@ -53,6 +54,8 @@ self:
         # yours to write, not the store's read-only mode
         machine.succeed("test -w /home/alice/.config/hypr/flakes/init.lua")
         machine.succeed("[ $(stat -c %a /home/alice/.config/hypr/flakes/init.lua) = 644 ]")
+        # the keyboard of the login screen
+        machine.succeed("grep 'kb_layout = \"de\"' /home/alice/.config/hypr/flakes/input.lua")
 
     with subtest("the bar and the wallpaper are there"):
         for layer in ["flakes-bar", "flakes-wallpaper", "flakes-dock"]:
@@ -61,6 +64,12 @@ self:
         assert errors in ["", "no errors"], errors
         machine.sleep(duration=secs(10))
         machine.screenshot("desktop")
+
+    with subtest("it is at home on NixOS"):
+        # the wallpaper with the snowflake, and its blue for the shell
+        machine.succeed("grep live:logo /home/alice/.config/flakes/wall.json")
+        machine.succeed("grep live:logo /home/alice/.cache/flakes/colors.json")
+        print(machine.succeed(alice("flakes doctor")))
 
     with subtest("Flakes Settings opens"):
         machine.succeed(alice("flakes msg settings"))

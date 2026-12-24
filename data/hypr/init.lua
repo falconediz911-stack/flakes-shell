@@ -1,8 +1,8 @@
 -- Flakes: keybinds, autostart and the look of Flakes' own layers.
 -- Written by flakes-install (updates replace it). Your own keys and
 -- settings go in flakes/my-keys.lua, which Flakes never changes.
--- The keys follow the usual Hyprland / Monolith habits: SUPER + Q is the
--- terminal, SUPER + C closes, SUPER + R or Space opens the apps.
+-- The keys follow Hyprland's habits: SUPER + Q is the terminal, SUPER + C
+-- closes, SUPER + R or Space opens the apps.
 
 pcall(require, "flakes/monitors")
 pcall(require, "flakes/input")

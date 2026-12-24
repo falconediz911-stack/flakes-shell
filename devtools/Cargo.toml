@@ -1,6 +1,6 @@
 [package]
 name = "flakes-devtools"
-version = "0.1.0"
+version.workspace = true
 description = "Test helpers for Flakes (not packaged): virtual pointer for nested test instances"
 publish = false
 edition.workspace = true

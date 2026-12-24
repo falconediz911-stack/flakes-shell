@@ -36,7 +36,7 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    # Hyprland and its portal. Flakes needs Hyprland 0.57 or newer (the Lua config).
+    # Hyprland and its portal. Flakes needs Hyprland 0.55 or newer (the Lua config).
     programs.hyprland.enable = true;
 
     environment.systemPackages = [ cfg.package ] ++ cfg.extraPackages;
@@ -48,6 +48,17 @@ in
 
     # the lock screen checks your password with this
     security.pam.services.flakes-lock = { };
+
+    # new Flakes users start with the keyboard of the login screen
+    environment.etc."flakes/keyboard".text =
+      let
+        inherit (config.services.xserver.xkb) layout variant options;
+      in
+      ''
+        XKBLAYOUT="${layout}"
+        XKBVARIANT="${variant}"
+        XKBOPTIONS="${options}"
+      '';
 
     # the fonts of the panels and the icons of the widgets and fastfetch
     fonts.packages = [

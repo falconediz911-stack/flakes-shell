@@ -449,7 +449,7 @@ pub struct Preset {
     pub bar: BarCfg,
     pub dock: DockCfg,
     pub widgets: WidgetsCfg,
-    /// a NanoOS wallpaper or live wallpaper to go with it (optional)
+    /// a wallpaper to go with it, best a live one (optional)
     pub wallpaper: String,
 }
 

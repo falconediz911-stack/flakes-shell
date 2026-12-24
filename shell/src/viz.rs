@@ -16,8 +16,11 @@ impl Viz {
     pub fn start(&mut self) {
         if self.child.is_some() || !crate::sys::have("cava") { return; }
         let conf = crate::config::cache_dir().join("cava.conf");
+        // cava takes PipeWire first; tell it if there is only PulseAudio
+        let rt = std::path::PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_default());
+        let input = if !rt.join("pipewire-0").exists() && rt.join("pulse/native").exists() { "[input]\nmethod = pulse\n" } else { "" };
         let _ = std::fs::write(&conf, format!(
-            "[general]\nbars = {BARS}\nframerate = 30\nsleep_timer = 2\n[input]\nmethod = pipewire\n[output]\nmethod = raw\nraw_target = /dev/stdout\ndata_format = ascii\nascii_max_range = 100\nbar_delimiter = 59\nframe_delimiter = 10\n[smoothing]\nnoise_reduction = 66\n"
+            "[general]\nbars = {BARS}\nframerate = 30\nsleep_timer = 2\n{input}[output]\nmethod = raw\nraw_target = /dev/stdout\ndata_format = ascii\nascii_max_range = 100\nbar_delimiter = 59\nframe_delimiter = 10\n[smoothing]\nnoise_reduction = 66\n"
         ));
         let Ok(mut child) = Command::new("cava").arg("-p").arg(&conf).stdout(Stdio::piped()).stderr(Stdio::null()).stdin(Stdio::null()).spawn() else { return };
         let out = child.stdout.take();

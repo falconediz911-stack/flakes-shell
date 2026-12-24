@@ -1,0 +1,68 @@
+# Tests Flakes, and installs it on real distributions the way people do: with
+# install.sh, as a normal user with sudo (see on-distro.sh).
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Packages
+        run: pacman -Syu --noconfirm --needed base-devel rust wayland libxkbcommon libglvnd fontconfig freetype2 mpv pam inter-font shellcheck
+      - run: shellcheck -s sh -e SC1091 install.sh .github/on-distro.sh data/bin/*
+      - run: cargo test --locked
+
+  distribution:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Arch Linux, image: "archlinux:latest" }
+          - { name: CachyOS, image: "cachyos/cachyos:latest" }
+          - { name: Manjaro, image: "manjarolinux/base:latest" }
+          - { name: Artix Linux, image: "artixlinux/artixlinux:latest" }
+          - { name: Debian unstable, image: "debian:unstable" }
+          - { name: Debian 13 with backports, image: "debian:trixie-backports" }
+          - { name: Ubuntu 26.10, image: "ubuntu:26.10" }
+          - { name: Kali Linux, image: "kalilinux/kali-rolling:latest" }
+          - { name: Fedora, image: "fedora:latest" }
+          - { name: openSUSE Tumbleweed, image: "opensuse/tumbleweed:latest" }
+          - { name: Mageia Cauldron, image: "mageia:cauldron" }
+          - { name: Void Linux, image: "ghcr.io/void-linux/void-glibc:latest" }
+          - { name: Alpine Linux edge, image: "alpine:edge" }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install, build and check
+        run: docker run --rm -v "$PWD:/src:ro" "${{ matrix.image }}" sh /src/.github/on-distro.sh
+
+  nixos:
+    name: NixOS (a virtual machine)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - run: nix flake check --no-build --all-systems
+      - name: Build it, log in, change settings, lock and unlock
+        run: nix build -L .#checks.x86_64-linux.nixos

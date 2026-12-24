@@ -1,6 +1,6 @@
 [package]
 name = "flakes-wall"
-version = "1.1.0"
+version.workspace = true
 description = "Flakes wallpapers: pictures, videos (libmpv) and live GPU wallpapers on every monitor, with colours for the shell"
 edition.workspace = true
 license.workspace = true
@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 flakes-wayland = { path = "../wayland" }
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-femtovg", "image-default-formats"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-femtovg"] }
 glow = "0.17"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 serde = { version = "1", features = ["derive"] }
