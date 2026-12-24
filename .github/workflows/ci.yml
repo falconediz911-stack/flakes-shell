@@ -34,6 +34,7 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    continue-on-error: ${{ matrix.may_fail || false }}
     strategy:
       fail-fast: false
       matrix:
@@ -48,7 +49,8 @@ jobs:
           - { name: Kali Linux, image: "kalilinux/kali-rolling:latest" }
           - { name: Fedora, image: "fedora:latest" }
           - { name: openSUSE Tumbleweed, image: "opensuse/tumbleweed:latest" }
-          - { name: Mageia Cauldron, image: "mageia:cauldron" }
+          # its mirrors are out of step now and then
+          - { name: Mageia Cauldron, image: "mageia:cauldron", may_fail: true }
           - { name: Void Linux, image: "ghcr.io/void-linux/void-glibc:latest" }
           - { name: Alpine Linux edge, image: "alpine:edge" }
     steps:
