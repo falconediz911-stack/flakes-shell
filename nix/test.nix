@@ -3,7 +3,32 @@
 # screen, and unlocks only with the right password.
 #   nix build .#checks.x86_64-linux.nixos -L    (screenshots end up in result/)
 self:
-{ ... }:
+{ lib, ... }:
+
+let
+  # the test driver counts in timedelta since NixOS 26.11
+  seconds =
+    if lib.versionAtLeast lib.trivial.release "26.11" then
+      ''
+        from datetime import timedelta
+
+        def secs(n: int) -> timedelta:
+            return timedelta(seconds=n)
+
+        def nap(n: int) -> None:
+            machine.sleep(duration=secs(n))
+
+      ''
+    else
+      ''
+        def secs(n: int) -> int:
+            return n
+
+        def nap(n: int) -> None:
+            machine.sleep(n)
+
+      '';
+in
 {
   name = "flakes-shell";
 
@@ -34,12 +59,7 @@ self:
     virtualisation.qemu.options = [ "-vga none -device virtio-gpu-pci,xres=1920,yres=1080" ];
   };
 
-  testScript = ''
-    from datetime import timedelta
-
-    def secs(n: int) -> timedelta:
-        return timedelta(seconds=n)
-
+  testScript = seconds + ''
     def alice(cmd: str) -> str:
         env = "export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1"
         return f"su - alice -c '{env}; {cmd}'"
@@ -62,7 +82,7 @@ self:
             machine.wait_until_succeeds(alice(f"hyprctl -i 0 layers | grep {layer}"), timeout=secs(120))
         errors = machine.succeed(alice("hyprctl -i 0 configerrors")).strip()
         assert errors in ["", "no errors"], errors
-        machine.sleep(duration=secs(10))
+        nap(10)
         machine.screenshot("desktop")
 
     with subtest("it is at home on NixOS"):
@@ -78,7 +98,7 @@ self:
     with subtest("Flakes Settings opens"):
         machine.succeed(alice("flakes msg settings"))
         machine.wait_until_succeeds(alice("hyprctl -i 0 clients | grep \"title: Flakes Settings\""), timeout=secs(60))
-        machine.sleep(duration=secs(8))
+        nap(8)
         machine.screenshot("settings")
         machine.send_key("esc")
         machine.wait_until_fails(alice("hyprctl -i 0 clients | grep \"title: Flakes Settings\""), timeout=secs(30))
@@ -86,10 +106,10 @@ self:
     with subtest("the lock screen wants the right password"):
         machine.succeed(alice("flakes msg lock"))
         machine.wait_until_succeeds(locked, timeout=secs(30))
-        machine.sleep(duration=secs(6))
+        nap(6)
         machine.screenshot("locked")
         machine.send_chars("wrong\n")
-        machine.sleep(duration=secs(6))
+        nap(6)
         machine.succeed(locked)
         machine.screenshot("wrong-password")
         machine.send_chars("snow\n")
