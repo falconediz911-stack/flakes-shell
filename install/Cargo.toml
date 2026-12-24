@@ -4,6 +4,7 @@ version.workspace = true
 description = "Sets up Flakes for Hyprland in a terminal GUI: login entries, config, presets"
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]

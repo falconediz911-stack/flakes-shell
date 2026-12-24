@@ -6,6 +6,8 @@ members = ["wayland", "shell", "wall", "lock", "settings", "install", "devtools"
 version = "1.2.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
+# what Slint needs; also in install.sh
+rust-version = "1.95"
 repository = "https://github.com/falconediz911-stack/flakes-shell"
 
 [profile.release]

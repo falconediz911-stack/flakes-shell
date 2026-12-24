@@ -13,7 +13,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-RUST=1.96     # the oldest Rust that builds Flakes
+RUST=1.95     # the oldest Rust that builds Flakes
 HYPRLAND=0.55 # the first Hyprland with the Lua config
 
 say()  { printf '\033[1;36m❄\033[0m %s\n' "$*"; }

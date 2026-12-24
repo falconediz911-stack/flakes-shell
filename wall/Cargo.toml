@@ -4,6 +4,7 @@ version.workspace = true
 description = "Flakes wallpapers: pictures, videos (libmpv) and live GPU wallpapers on every monitor, with colours for the shell"
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]

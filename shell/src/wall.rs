@@ -173,7 +173,7 @@ pub fn socket() -> PathBuf {
     PathBuf::from(rt).join(format!("flakes-wall-{disp}.sock"))
 }
 
-/// Tells flakes-wall: "set PATH" | "pause" | "resume" | "gamemode on|off"
+/// Tells flakes-wall: "set PATH" | "logo" | "pause" | "resume" | "gamemode on|off"
 pub fn send(cmd: &str) -> bool {
     use std::io::Write;
     match std::os::unix::net::UnixStream::connect(socket()) {

@@ -1503,7 +1503,7 @@ impl App {
         self.fader.fade_to(theme::target(&new));
         if old.wallpaper.current != new.wallpaper.current && !new.wallpaper.current.is_empty() { wall::set(&new.wallpaper.current); }
         // the wallpaper with the logo shows the new one
-        else if old.logo != new.logo && wall::current(&new) == "live:logo" { wall::set("live:logo"); }
+        if old.logo != new.logo { wall::send("logo"); }
     }
 
     fn config_mistake(self: &Rc<Self>, e: &str) {

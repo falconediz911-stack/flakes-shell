@@ -4,6 +4,7 @@ version.workspace = true
 description = "Flakes: a shell for Hyprland (bar, dock, launcher, notifications, control center, overview, widgets, wallpapers, screenshots)"
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]

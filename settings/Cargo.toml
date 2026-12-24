@@ -4,6 +4,7 @@ version.workspace = true
 description = "Flakes Settings: looks, colours, bar, dock, windows, wallpapers, widgets, keys and rice sharing, with live previews"
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]

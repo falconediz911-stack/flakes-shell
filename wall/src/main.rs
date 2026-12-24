@@ -93,7 +93,15 @@ struct LogoPaint { gen: u32, shape: Option<glow::Texture>, picture: Option<glow:
 /// Which logo that is: yours from Settings, or your distribution's.
 fn logo_choice() -> String { config::Config::load().logo }
 
-fn logo_palette() -> (String, String, String) { palette::from_colors(&logo::colors(&logo_choice())) }
+fn logo_palette() -> (String, String, String) {
+    let choice = logo_choice();
+    let mut colors = logo::colors(&choice);
+    // a picture of yours: the colours that are in it
+    if colors.is_empty() {
+        if let Some((p, false)) = mark::picture(&choice) { let (_, a, a2) = palette::from_image(&image::DynamicImage::ImageRgba8(p)); colors = vec![a, a2]; }
+    }
+    palette::from_colors(&colors)
+}
 
 fn logo_paint(gl: &glow::Context, gen: u32) -> LogoPaint {
     let mark = mark::load(&logo_choice()).or_else(|| mark::load("flakes"));
@@ -495,13 +503,20 @@ fn handle(cmd: &str) {
                 None => { s.current = path.clone(); s.outputs.clear(); }
             }
             save(&s);
-            // perhaps another logo than before
-            if path == "live:logo" { LOGO_GEN.with(|g| g.set(g.get() + 1)); }
             for (i, o) in outs().iter().enumerate() {
                 if output.as_ref().is_none_or(|n| *n == o.name) {
                     set_out(o, &path);
                     if i == 0 || output.is_some() { write_colors(path.clone()); }
                 }
+            }
+        }
+        // you picked another logo in Settings
+        "logo" => {
+            LOGO_GEN.with(|g| g.set(g.get() + 1));
+            for (i, o) in outs().iter().enumerate() {
+                if *o.kind.borrow() != Kind::Live("logo".into()) { continue; }
+                o.ui.window().request_redraw();
+                if i == 0 { write_colors("live:logo".into()); }
             }
         }
         "pause" => { GAMEMODE.with(|g| g.set(true)); update_paused(false); }

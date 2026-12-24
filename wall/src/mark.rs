@@ -17,13 +17,19 @@ pub struct Mark {
     pub tint: bool,
 }
 
-pub fn load(choice: &str) -> Option<Mark> {
+/// The logo alone, as big as it is on the texture, and whether it is of one
+/// colour only.
+pub fn picture(choice: &str) -> Option<(RgbaImage, bool)> {
     let (found, tint) = match logo::find(choice) {
         Logo::Drawn(svg) => (from_svg(svg.as_bytes()), true),
         Logo::Picture(p) if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("svg")) => (std::fs::read(&p).ok().and_then(|d| from_svg(&d)), false),
         Logo::Picture(p) => (image::ImageReader::open(&p).ok()?.with_guessed_format().ok()?.decode().ok().map(|i| i.resize(LOGO, LOGO, imageops::FilterType::Triangle).to_rgba8()), false),
     };
-    let logo = found?;
+    found.map(|f| (f, tint))
+}
+
+pub fn load(choice: &str) -> Option<Mark> {
+    let (logo, tint) = picture(choice)?;
     let mut picture = RgbaImage::new(SIZE, SIZE);
     imageops::overlay(&mut picture, &logo, (SIZE - logo.width()) as i64 / 2, (SIZE - logo.height()) as i64 / 2);
     let alpha: Vec<f32> = picture.pixels().map(|p| p[3] as f32 / 255.0).collect();

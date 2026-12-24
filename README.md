@@ -74,7 +74,7 @@ with a backup. Run `./install.sh` again to update.
 | Alpine edge | still too old there | `install.sh`, without Hyprland |
 
 Flakes needs **Hyprland 0.55 or newer**, the first with the Lua config, and
-builds with Rust 1.96 or newer (`install.sh` gets it with rustup where the
+builds with Rust 1.95 or newer (`install.sh` gets it with rustup where the
 distribution's is older). It does not need systemd. Every push is
 [installed and checked](.github/on-distro.sh) on thirteen distributions, and
 in a NixOS virtual machine.
