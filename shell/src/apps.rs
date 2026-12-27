@@ -137,6 +137,12 @@ pub fn for_class<'a>(apps: &'a [App], class: &str) -> Option<&'a App> {
         .or_else(|| apps.iter().find(|a| a.exec.split_whitespace().next().is_some_and(|e| e.rsplit('/').next().is_some_and(|b| b.to_lowercase() == c))))
 }
 
+/// Did an app come, go or get another icon?
+pub fn icons_changed(old: &[App], new: &[App]) -> bool {
+    let set = |l: &[App]| l.iter().map(|a| (a.id.clone(), a.icon.clone())).collect::<std::collections::HashSet<_>>();
+    set(old) != set(new)
+}
+
 // ------------------------------------------------------------ icons
 
 pub struct Icons {
@@ -272,6 +278,14 @@ mod tests {
         assert_eq!(by_id(&apps, "Dolphin").unwrap().id, "org.kde.dolphin");
         assert_eq!(first(&apps, crate::config::BROWSERS).unwrap().id, "firefox");
         assert!(by_id(&apps, "olphin").is_none() && first(&apps, crate::config::TERMINALS).is_none());
+    }
+    #[test]
+    fn new_apps_bring_icons() {
+        let (a, b) = (app("a", "A"), app("b", "B"));
+        assert!(!icons_changed(&[a.clone(), b.clone()], &[b.clone(), a.clone()]));
+        assert!(icons_changed(std::slice::from_ref(&a), &[a.clone(), b.clone()]));
+        assert!(icons_changed(&[a.clone(), b], std::slice::from_ref(&a)));
+        assert!(icons_changed(std::slice::from_ref(&a), &[App { icon: "x".into(), ..a.clone() }]));
     }
     #[test]
     fn exec_codes() {

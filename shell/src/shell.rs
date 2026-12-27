@@ -722,9 +722,21 @@ impl App {
 
     // -------------------------------------------------------- launcher
 
+    /// Reads the apps again. New or changed ones may bring icons the index
+    /// doesn't have yet, so it is built again too.
+    fn refresh_apps(&self) {
+        let new = apps::all();
+        let changed = apps::icons_changed(&self.apps.borrow(), &new);
+        *self.apps.borrow_mut() = new;
+        if changed {
+            *self.icons.borrow_mut() = apps::Icons::new();
+            self.refresh_hypr();
+        }
+    }
+
     fn open_launcher(&self) {
         if self.launcher.get_open() { return self.close_launcher(); }
-        *self.apps.borrow_mut() = apps::all();
+        self.refresh_apps();
         fw::set_output(self.launcher.window(), focused_output());
         self.launcher_query("");
         let _ = self.launcher.show();
