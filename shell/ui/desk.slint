@@ -82,6 +82,8 @@ export component Overview inherits Window {
 export component Desk inherits Window {
     in property <bool> shown: false;
     in property <bool> edit: false;
+    // a window is open here and the widgets make room for it
+    in property <bool> away: false;
     // windows are in the way while arranging
     in property <bool> dim: false;
     in-out property <[WidgetItem]> items;
@@ -103,8 +105,9 @@ export component Desk inherits Window {
         area-w: root.width;
         area-h: root.height;
         edit: root.edit;
-        visible: w.kind != "media" || DeskData.has-media || root.edit;
-        opacity: root.shown ? 1 : 0;
+        // faded out: no clicks either
+        visible: (w.kind != "media" || DeskData.has-media || root.edit) && self.opacity > 0;
+        opacity: root.shown && (!root.away || root.edit) ? 1 : 0;
         animate opacity { duration: Theme.long; delay: i * 70ms; }
         moving(x, y) => { w.x = x; w.y = y; }
         resizing(s) => { w.size = s; }

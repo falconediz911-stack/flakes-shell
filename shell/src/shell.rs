@@ -583,6 +583,13 @@ impl App {
         // a desktop is out of sight when its workspace has a tiled window
         let covered = !mons.is_empty() && mons.iter().all(|m| clients.iter().any(|c| c.mapped && c.workspace.id == m.active_workspace.id && !c.floating));
         let seen = self.covered.replace(covered) && !covered;
+        // the widgets make room on the monitors that show a window
+        let hide = self.cfg.borrow().widgets.hide_with_windows;
+        for (i, d) in self.desks.borrow().iter().enumerate() {
+            let out = fw::window_output(d.window());
+            let mon = mons.iter().find(|m| Some(&m.name) == out.as_ref()).or_else(|| mons.get(i));
+            d.set_away(hide && mon.is_some_and(|m| clients.iter().any(|c| c.mapped && c.workspace.id == m.active_workspace.id)));
+        }
         *self.clients.borrow_mut() = clients;
         if seen { self.tick_clock(); self.tick_stats(); }
         self.refresh_dock(active.as_ref().map(|c| c.class.clone()));
@@ -1500,6 +1507,7 @@ impl App {
         *self.cfg.borrow_mut() = new.clone();
         self.apply_look();
         self.apply_widget_cfg();
+        if old.widgets.hide_with_windows != new.widgets.hide_with_windows { self.hypr_dirty(); }
         if old.windows != new.windows || old.look != new.look {
             // back to your own Hyprland settings
             let (o, n) = (&old.windows, &new.windows);

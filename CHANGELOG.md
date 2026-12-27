@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- Widgets can hide on a monitor while a window is open there: Settings →
+  Widgets → Hide when a window is open.
+
 ## 1.3.0
 
 - **Monitors** in Flakes Settings: resolution, refresh rate, scale, rotation,

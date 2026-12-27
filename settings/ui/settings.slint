@@ -132,6 +132,7 @@ export global S {
     in property <[PartItem]> about-uses;
     in property <string> about-command;
     in property <bool> pause;
+    in property <bool> hide-widgets;
     in property <[string]> dirs;
 
     // monitors: the ones on the desktop, all of them to pick, the picked one
@@ -884,6 +885,7 @@ component WidgetsPage inherits Page {
             if S.pick == "clock": SwitchRow { title: "Greeting"; on: S.greeting; toggled(v) => { S.flag("w-greeting", v); } }
         }
     }
+    Card { SwitchRow { title: "Hide when a window is open"; desc: "Only on the monitor that shows it. They come back on an empty workspace."; on: S.hide-widgets; toggled(v) => { S.flag("hide-widgets", v); } } }
     Card { Row { title: "Arrange on the desktop"; desc: "The same, full size. Esc or SUPER + SHIFT + A when you are done."; VerticalLayout { alignment: center; Btn { text: "Arrange"; primary: true; clicked => { S.do("arrange", ""); } } } } }
     if root.weathery: Label { text: "Weather and places by Open-Meteo.com"; font-size: 11px; color: Theme.subtext; }
 }

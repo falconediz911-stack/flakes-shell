@@ -103,7 +103,7 @@ const INDEX: &[(&str, &str, &str)] = &[
     ("Wallpaper", "Wallpapers", "background picture video live"), ("Pause when covered", "Wallpapers", "battery video performance"), ("Wallpaper folders", "Wallpapers", "directory pictures"),
     ("Clock widget", "Widgets", "stretched tall analog stacked time seconds greeting"), ("Date and calendar", "Widgets", "month day"), ("Weather widget", "Widgets", "forecast rain temperature"),
     ("Location", "Widgets", "place town city sunrise sunset fahrenheit celsius"), ("System card", "Widgets", "cpu gpu memory"), ("Now playing", "Widgets", "music media"), ("Desktop search bar", "Widgets", "launcher"),
-    ("Arrange widgets", "Widgets", "move drag resize"),
+    ("Arrange widgets", "Widgets", "move drag resize"), ("Hide when a window is open", "Widgets", "widgets disable app empty desktop"),
     ("Terminal", "Apps", "kitty ghostty default"), ("File manager", "Apps", "dolphin files default"), ("Browser", "Apps", "firefox chrome default"),
     ("Monitors", "Monitors", "display screens"), ("Scale", "Monitors", "zoom size bigger smaller hidpi fractional dpi text 125 150"),
     ("Resolution", "Monitors", "mode pixels 4k 1440p 1080p"), ("Refresh rate", "Monitors", "hz fps 60 120 144 165 240"), ("Rotation", "Monitors", "rotate portrait turn transform"),
@@ -292,6 +292,7 @@ impl App {
         g.set_clock24(c.bar.clock24);
         g.set_manage(c.windows.manage);
         g.set_pause(c.wallpaper.pause_when_covered);
+        g.set_hide_widgets(c.widgets.hide_with_windows);
         g.set_terminal(s(&c.apps.terminal));
         g.set_files(s(&c.apps.files));
         g.set_browser(s(&c.apps.browser));
@@ -929,6 +930,7 @@ impl App {
                 "numbers" => c.bar.numbers = v, "clock24" => c.bar.clock24 = v,
                 "manage" => if v { c.windows.take_over(hypr::option) } else { c.windows.manage = false }, "accent-border" => c.windows.accent_border = v, "round-windows" => { if !v && c.windows.round { c.windows.rounding = c.look.radius.round() as i32; } c.windows.round = v }
                 "pause" => c.wallpaper.pause_when_covered = v,
+                "hide-widgets" => c.widgets.hide_with_windows = v,
                 "from-wall" => if v {
                     c.look.colors = "wallpaper".into();
                     (c.look.accent, c.look.accent2, c.look.base) = Default::default();

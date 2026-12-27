@@ -274,10 +274,12 @@ pub const STYLES: &[(&str, &[(&str, &str)])] = &[
 pub struct WidgetsCfg {
     /// a preset that brings its own arrangement (others keep yours)
     pub arranged: bool,
+    /// out of sight on a monitor while a window is open there
+    pub hide_with_windows: bool,
     pub items: Vec<Widget>,
 }
 impl Default for WidgetsCfg {
-    fn default() -> Self { WidgetsCfg { arranged: false, items: STYLES.iter().map(|s| Widget::new(s.0)).collect() } }
+    fn default() -> Self { WidgetsCfg { arranged: false, hide_with_windows: false, items: STYLES.iter().map(|s| Widget::new(s.0)).collect() } }
 }
 impl WidgetsCfg {
     pub fn get(&self, kind: &str) -> Widget { self.items.iter().find(|w| w.kind == kind).cloned().unwrap_or_else(|| Widget::new(kind)) }
@@ -299,6 +301,7 @@ impl WidgetsCfg {
 #[serde(default)]
 struct WidgetsFile {
     arranged: bool,
+    hide_with_windows: bool,
     items: Option<Vec<Widget>>,
     clock: bool,
     card: bool,
@@ -309,12 +312,12 @@ struct WidgetsFile {
 }
 impl Default for WidgetsFile {
     fn default() -> Self {
-        WidgetsFile { arranged: false, items: None, clock: true, card: true, media: true, clock_pos: [0.04, 0.08], card_pos: [0.74, 0.08], media_pos: [0.04, 0.72] }
+        WidgetsFile { arranged: false, hide_with_windows: false, items: None, clock: true, card: true, media: true, clock_pos: [0.04, 0.08], card_pos: [0.74, 0.08], media_pos: [0.04, 0.72] }
     }
 }
 impl From<WidgetsFile> for WidgetsCfg {
     fn from(f: WidgetsFile) -> Self {
-        let mut c = WidgetsCfg { arranged: f.arranged, ..Default::default() };
+        let mut c = WidgetsCfg { arranged: f.arranged, hide_with_windows: f.hide_with_windows, ..Default::default() };
         match f.items {
             Some(items) => {
                 // the ones the file does not mention stay off
@@ -558,7 +561,8 @@ impl Config {
         let pinned = self.dock.pinned.clone();
         self.dock = p.dock.clone();
         self.dock.pinned = pinned;
-        if p.widgets.arranged { self.widgets = WidgetsCfg { arranged: false, ..p.widgets.clone() }; }
+        // when they hide is a habit too
+        if p.widgets.arranged { self.widgets = WidgetsCfg { arranged: false, hide_with_windows: self.widgets.hide_with_windows, ..p.widgets.clone() }; }
         if !p.wallpaper.is_empty() { self.wallpaper.current = p.wallpaper.clone(); }
     }
     pub fn as_preset(&self, name: &str) -> Preset {
@@ -647,6 +651,8 @@ mod tests {
         // saved and read again: the same
         let mut c2 = c.clone();
         c2.widgets.edit("clock", |w| { w.style = "stretched".into(); w.stretch = 3.0; });
+        assert!(!c2.widgets.hide_with_windows);
+        c2.widgets.hide_with_windows = true;
         let back: Config = toml::from_str(&toml::to_string_pretty(&c2).unwrap()).unwrap();
         assert_eq!(back, c2);
         // the presets without their own arrangement leave yours
@@ -655,6 +661,7 @@ mod tests {
         assert_eq!(c3.widgets, c2.widgets);
         c3.apply_preset(&find_preset("Island").unwrap());
         assert!(c3.widgets.get("weather").on && !c3.widgets.get("card").on);
+        assert!(c3.widgets.hide_with_windows);
         assert_eq!(Widget { style: "nope".into(), ..Widget::new("clock") }.style(), "big");
     }
 }
