@@ -374,9 +374,11 @@ pub struct WallCfg {
     /// "path", "live:snow" ... (the wallpaper daemon keeps the per-monitor state)
     pub current: String,
     pub pause_when_covered: bool,
+    /// but not in the performance profile
+    pub live_in_performance: bool,
 }
 impl Default for WallCfg {
-    fn default() -> Self { WallCfg { dirs: vec!["~/Pictures/Wallpapers".into()], current: String::new(), pause_when_covered: true } }
+    fn default() -> Self { WallCfg { dirs: vec!["~/Pictures/Wallpapers".into()], current: String::new(), pause_when_covered: true, live_in_performance: false } }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

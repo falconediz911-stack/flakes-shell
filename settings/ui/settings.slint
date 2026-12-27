@@ -132,6 +132,7 @@ export global S {
     in property <[PartItem]> about-uses;
     in property <string> about-command;
     in property <bool> pause;
+    in property <bool> live-perf;
     in property <bool> hide-widgets;
     in property <[string]> dirs;
 
@@ -769,6 +770,7 @@ component WallpapersPage inherits Page {
             title: "On your desktop";
             Label { text: S.wall-name; color: Theme.accent; font-weight: 600; }
             SwitchRow { title: "Pause when covered"; desc: "Videos and live wallpapers stop while windows cover them."; on: S.pause; toggled(v) => { S.flag("pause", v); } }
+            if S.pause: SwitchRow { title: "Except in performance"; desc: "They keep moving behind windows in the performance profile. Fullscreen still stops them."; on: S.live-perf; toggled(v) => { S.flag("live-perf", v); } }
             HorizontalLayout { alignment: start; Btn { text: "Open the carousel"; has-icon: true; icon: Icons.picture; primary: true; clicked => { S.do("carousel", ""); } } }
         }
     }

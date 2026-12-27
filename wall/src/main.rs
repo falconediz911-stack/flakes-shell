@@ -251,6 +251,8 @@ struct Out {
 thread_local! {
     static OUTS: RefCell<Vec<Rc<Out>>> = const { RefCell::new(Vec::new()) };
     static GAMEMODE: Cell<bool> = const { Cell::new(false) };
+    /// the power profile is "performance" (the shell says so)
+    static PERFORMANCE: Cell<bool> = const { Cell::new(false) };
     /// goes up when you pick another logo
     static LOGO_GEN: Cell<u32> = const { Cell::new(0) };
     static HOUR: Cell<f32> = const { Cell::new(12.0) };
@@ -476,8 +478,21 @@ fn hypr(cmd: &str) -> Option<String> {
     Some(o)
 }
 
-/// Which outputs are covered (a fullscreen window, or windows over most of it).
-fn covered() -> HashMap<String, bool> {
+/// What the windows on an output leave of the wallpaper.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Cover {
+    /// a maximized or fullscreen window, or windows over most of it
+    most: bool,
+    /// a fullscreen window: no gaps, no bar
+    full: bool,
+}
+
+/// Whether a wallpaper rests. `keep`: it moves behind windows too.
+fn rests(gamemode: bool, pause_covered: bool, keep: bool, c: Cover) -> bool {
+    gamemode || (pause_covered && if keep { c.full } else { c.most })
+}
+
+fn covered() -> HashMap<String, Cover> {
     let mons: Vec<serde_json::Value> = hypr("j/monitors").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let wss: Vec<serde_json::Value> = hypr("j/workspaces").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let cls: Vec<serde_json::Value> = hypr("j/clients").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -490,7 +505,9 @@ fn covered() -> HashMap<String, bool> {
         let area = (m["width"].as_f64().unwrap_or(1.0) / scale) * (m["height"].as_f64().unwrap_or(1.0) / scale);
         let used: f64 = cls.iter().filter(|c| c["workspace"]["id"].as_i64() == Some(ws) && c["mapped"].as_bool() != Some(false))
             .map(|c| c["size"][0].as_f64().unwrap_or(0.0) * c["size"][1].as_f64().unwrap_or(0.0)).sum();
-        out.insert(name, full || used / area.max(1.0) > 0.85);
+        // 1 is maximized, 2 fullscreen
+        let real = cls.iter().any(|c| c["workspace"]["id"].as_i64() == Some(ws) && c["fullscreen"].as_i64().unwrap_or(0) >= 2);
+        out.insert(name, Cover { most: full || used / area.max(1.0) > 0.85, full: real });
     }
     out
 }
@@ -498,8 +515,9 @@ fn covered() -> HashMap<String, bool> {
 fn update_paused(pause_covered: bool) {
     let cov = if pause_covered { covered() } else { HashMap::new() };
     let gm = GAMEMODE.with(|g| g.get());
+    let keep = PERFORMANCE.with(|p| p.get()) && live_in_performance_setting();
     for o in outs() {
-        let p = gm || *cov.get(&o.name).unwrap_or(&false);
+        let p = rests(gm, pause_covered, keep, cov.get(&o.name).copied().unwrap_or_default());
         if o.paused.get() != p {
             o.paused.set(p);
             o.ui.window().request_redraw();
@@ -509,6 +527,10 @@ fn update_paused(pause_covered: bool) {
 
 fn pause_covered_setting() -> bool {
     std::fs::read_to_string(config::config_path()).map(|s| !s.contains("pause_when_covered = false")).unwrap_or(true)
+}
+
+fn live_in_performance_setting() -> bool {
+    std::fs::read_to_string(config::config_path()).is_ok_and(|s| s.contains("live_in_performance = true"))
 }
 
 // ------------------------------------------------------------ commands
@@ -545,6 +567,13 @@ fn handle(cmd: &str) {
         "pause" => { GAMEMODE.with(|g| g.set(true)); update_paused(false); }
         "resume" => { GAMEMODE.with(|g| g.set(false)); update_paused(pause_covered_setting()); }
         "gamemode" => { GAMEMODE.with(|g| g.set(rest == "on")); update_paused(pause_covered_setting()); }
+        // the shell tells it every few seconds
+        "profile" => {
+            let perf = rest == "performance";
+            if PERFORMANCE.with(|p| p.replace(perf)) != perf { update_paused(pause_covered_setting()); }
+        }
+        // the settings changed
+        "recheck" => update_paused(pause_covered_setting()),
         "quit" => { let _ = slint::quit_event_loop(); }
         _ => {}
     }
@@ -670,4 +699,20 @@ fn main() {
 
     let _ = slint::run_event_loop();
     let _ = std::fs::remove_file(socket());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn when_a_wallpaper_rests() {
+        let (free, tiled, full) = (Cover::default(), Cover { most: true, full: false }, Cover { most: true, full: true });
+        // as always: behind windows, unless you switched that off
+        assert!(!rests(false, true, false, free) && rests(false, true, false, tiled) && rests(false, true, false, full));
+        assert!(!rests(false, false, false, full));
+        // performance: only behind a fullscreen window
+        assert!(!rests(false, true, true, tiled) && rests(false, true, true, full));
+        // Game Mode always
+        assert!(rests(true, false, true, free));
+    }
 }

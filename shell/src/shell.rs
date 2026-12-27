@@ -1068,6 +1068,8 @@ impl App {
             d.set_profile(s(&profile));
             d.set_dnd(self.dnd.get());
         });
+        // every time: a wallpaper that started later does not know it yet
+        wall::send(&format!("profile {profile}"));
         let c = self.control.global::<ControlData>();
         c.set_volume(audio.volume);
         c.set_muted(audio.muted);
@@ -1528,6 +1530,7 @@ impl App {
         if old.wallpaper.current != new.wallpaper.current && !new.wallpaper.current.is_empty() { wall::set(&new.wallpaper.current); }
         // the wallpaper with the logo shows the new one
         if old.logo != new.logo { wall::send("logo"); }
+        if old.wallpaper != new.wallpaper { wall::send("recheck"); }
     }
 
     fn config_mistake(self: &Rc<Self>, e: &str) {

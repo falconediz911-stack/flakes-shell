@@ -4,6 +4,8 @@
 
 - Widgets can hide on a monitor while a window is open there: Settings →
   Widgets → Hide when a window is open.
+- Live wallpapers and videos can keep moving behind windows in the performance
+  profile: Settings → Wallpapers → Except in performance.
 
 ## 1.3.0
 

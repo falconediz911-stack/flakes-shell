@@ -35,7 +35,8 @@ one look that follows your wallpaper.
   borders, blur, shadows, animations and layout. Off until you change
   something; then it starts from the settings you have.
 - **Wallpapers**: pictures, videos and live ones drawn on the graphics card.
-  They pause while windows cover them.
+  They pause while windows cover them (in the performance profile only if you
+  want).
 - **Colours** from the wallpaper, from a scheme, or your own with a picker.
 - **Fastfetch** looks (Flakes, Box, pfetch, Arch, Neofetch, Minimal, Tree,
   Bars, Snowflake) with a live preview drawn like your terminal.
